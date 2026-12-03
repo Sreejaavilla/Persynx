@@ -1,0 +1,281 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import PDFDocument from 'pdfkit';
+import * as XLSX from 'xlsx';
+import { describe, expect, it } from 'vitest';
+import { ParsedItemSchema } from '@persynix/shared';
+import { parseExcel } from '../src/parsers/excelParser';
+import { parsePdf } from '../src/parsers/pdfParser';
+import {
+  EmptyFileError,
+  MalformedFileError,
+  MissingColumnsError,
+} from '../src/parsers/types';
+import { validateParsedRecords } from '../src/parsers/validation';
+
+const BENCHMARK_DIR = path.resolve(__dirname, '../../benchmark');
+
+interface GroundTruthItem {
+  part_number: string;
+  product_name: string;
+  manufacturer: string;
+  size: string;
+}
+
+function loadGroundTruth(): GroundTruthItem[] {
+  return JSON.parse(
+    fs.readFileSync(path.join(BENCHMARK_DIR, 'ground_truth.json'), 'utf8')
+  );
+}
+
+function makeExcelBuffer(aoa: unknown[][], bookType: XLSX.BookType = 'xlsx'): Buffer {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  return XLSX.write(wb, { type: 'buffer', bookType }) as Buffer;
+}
+
+function makePdfBuffer(lines: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 40 });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    lines.forEach((line) => doc.text(line));
+    doc.end();
+  });
+}
+
+describe('Excel Parser', () => {
+  it('parses normal benchmark_products.xlsx with 25/25 accuracy', async () => {
+    const gt = loadGroundTruth();
+    const res = await parseExcel(path.join(BENCHMARK_DIR, 'benchmark_products.xlsx'));
+
+    expect(res.file_type).toBe('excel');
+    expect(res.total_items).toBe(25);
+    expect(res.valid_items).toBe(25);
+    expect(res.invalid_items).toBe(0);
+    expect(res.validation_errors).toHaveLength(0);
+    expect(res.detected_header_row).toBe(1);
+
+    gt.forEach((expected, idx) => {
+      const actual = res.items[idx];
+      expect(actual.part_number).toBe(expected.part_number);
+      expect(actual.product_name).toBe(expected.product_name);
+      expect(actual.manufacturer).toBe(expected.manufacturer);
+      expect(actual.size).toBe(expected.size);
+      expect(actual.source_row).toBe(idx + 2);
+    });
+  });
+
+  it('parses messy benchmark_products_messy.xlsx (merged headers, blank rows, extra cols, whitespace)', async () => {
+    const gt = loadGroundTruth();
+    const res = await parseExcel(path.join(BENCHMARK_DIR, 'benchmark_products_messy.xlsx'));
+
+    expect(res.total_items).toBe(25);
+    expect(res.valid_items).toBe(25);
+    expect(res.invalid_items).toBe(0);
+    expect(res.detected_header_row).toBe(5);
+    expect(res.available_columns).toContain('Warehouse Bin');
+    expect(res.available_columns).toContain('Stock Status');
+
+    gt.forEach((expected, idx) => {
+      const actual = res.items[idx];
+      expect(actual.part_number).toBe(expected.part_number);
+      expect(actual.product_name).toBe(expected.product_name);
+      expect(actual.manufacturer).toBe(expected.manufacturer);
+      expect(actual.size).toBe(expected.size);
+    });
+  });
+
+  it('supports .xls (BIFF8) buffers and alternative column names', async () => {
+    const buf = makeExcelBuffer(
+      [
+        ['Item Code', 'Description', 'Brand', 'Spec'],
+        ['6205-2RS1', 'Deep Groove Ball Bearing', 'SKF', '25x52x15 mm'],
+      ],
+      'biff8'
+    );
+    const res = await parseExcel(buf);
+    expect(res.valid_items).toBe(1);
+    expect(res.items[0]).toMatchObject({
+      part_number: '6205-2RS1',
+      product_name: 'Deep Groove Ball Bearing',
+      manufacturer: 'SKF',
+      size: '25x52x15 mm',
+      source_row: 2,
+    });
+  });
+
+  it('skips blank rows and handles missing optional fields without inventing data', async () => {
+    const buf = makeExcelBuffer([
+      ['Part No', 'Product Name', 'Manufacturer', 'Size'],
+      ['', '', '', ''],
+      ['LC1D25M7', 'TeSys D Contactor', '', ''],
+      ['   ', '   ', '   ', '   '],
+      ['XB4BA31', 'Harmony Pushbutton', 'Schneider Electric', ''],
+    ]);
+
+    const res = await parseExcel(buf);
+    expect(res.total_items).toBe(2);
+    expect(res.valid_items).toBe(2);
+    expect(res.items[0].manufacturer).toBeUndefined();
+    expect(res.items[0].size).toBeUndefined();
+    expect(res.items[1].manufacturer).toBe('Schneider Electric');
+    expect(res.items[1].size).toBeUndefined();
+    expect(res.preview_rows[0].validation_status).toBe('WARNING');
+  });
+
+  it('detects duplicate rows within the same Excel file', async () => {
+    const buf = makeExcelBuffer([
+      ['Part Number', 'Product Name', 'Manufacturer', 'Size'],
+      ['6205-2RS1', 'Deep Groove Ball Bearing', 'SKF', '25x52x15 mm'],
+      ['6205-2RS1', 'Deep Groove Ball Bearing Duplicate', 'SKF', '25x52x15 mm'],
+    ]);
+
+    const res = await parseExcel(buf);
+    expect(res.valid_items).toBe(2);
+    expect(res.warnings.some((w) => w.code === 'DUPLICATE_IN_FILE')).toBe(true);
+  });
+
+  it('throws EmptyFileError for 0-byte or blank Excel workbooks', async () => {
+    await expect(parseExcel(Buffer.alloc(0))).rejects.toThrow(EmptyFileError);
+
+    const blankBuf = makeExcelBuffer([['', ''], ['   ', '']]);
+    await expect(parseExcel(blankBuf)).rejects.toThrow(EmptyFileError);
+
+    const headerOnlyBuf = makeExcelBuffer([['Part Number', 'Product Name']]);
+    await expect(parseExcel(headerOnlyBuf)).rejects.toThrow(EmptyFileError);
+  });
+
+  it('throws MissingColumnsError when required columns cannot be mapped, and succeeds with manualMapping', async () => {
+    const buf = makeExcelBuffer([
+      ['Col_Alpha', 'Col_Beta', 'Col_Gamma'],
+      ['6205-2RS1', 'Ball Bearing', 'SKF'],
+    ]);
+
+    await expect(parseExcel(buf)).rejects.toThrow(MissingColumnsError);
+
+    const remapped = await parseExcel(buf, {
+      manualMapping: {
+        part_number: 'Col_Alpha',
+        product_name: 'Col_Beta',
+        manufacturer: 'Col_Gamma',
+      },
+    });
+    expect(remapped.valid_items).toBe(1);
+    expect(remapped.items[0].part_number).toBe('6205-2RS1');
+    expect(remapped.items[0].product_name).toBe('Ball Bearing');
+    expect(remapped.items[0].manufacturer).toBe('SKF');
+  });
+
+  it('throws MalformedFileError on corrupt bytes', async () => {
+    const corruptZip = Buffer.from('PK\x03\x04corrupt_zip_payload_12345', 'latin1');
+    await expect(parseExcel(corruptZip)).rejects.toThrow(MalformedFileError);
+
+    const binaryGarbage = Buffer.from([0x00, 0xff, 0x13, 0x7f, 0x00, 0xde, 0xad, 0xbe, 0xef]);
+    await expect(parseExcel(binaryGarbage)).rejects.toThrow(MalformedFileError);
+  });
+});
+
+describe('PDF Parser', () => {
+  it('parses benchmark_products.pdf with 25/25 accuracy', async () => {
+    const gt = loadGroundTruth();
+    const res = await parsePdf(path.join(BENCHMARK_DIR, 'benchmark_products.pdf'));
+
+    expect(res.file_type).toBe('pdf');
+    expect(res.total_items).toBe(25);
+    expect(res.valid_items).toBe(25);
+    expect(res.invalid_items).toBe(0);
+
+    gt.forEach((expected) => {
+      const match = res.items.find((i) => i.part_number === expected.part_number);
+      expect(match).toBeDefined();
+      expect(match?.product_name).toBe(expected.product_name);
+      expect(match?.manufacturer).toBe(expected.manufacturer);
+      expect(match?.size).toBe(expected.size);
+      expect(typeof match?.source_row).toBe('string');
+    });
+  });
+
+  it('detects duplicate rows and emits warnings for unknown manufacturers in PDF', async () => {
+    const pdfBuf = await makePdfBuffer([
+      'Part Number | Product Name | Manufacturer | Size',
+      '6205-2RS1 | Deep Groove Ball Bearing | SKF | 25x52x15 mm',
+      '6205-2RS1 | Deep Groove Ball Bearing | SKF | 25x52x15 mm',
+      'XYZ-9001 Industrial Control Valve 1/2 inch NPT',
+    ]);
+
+    const res = await parsePdf(pdfBuf);
+    expect(res.valid_items).toBe(3);
+    expect(res.warnings.some((w) => w.code === 'DUPLICATE_IN_FILE')).toBe(true);
+    expect(
+      res.warnings.some((w) => w.code === 'PDF_LOW_CONFIDENCE_MANUFACTURER')
+    ).toBe(true);
+    expect(res.items[2].manufacturer).toBeUndefined();
+  });
+
+  it('throws EmptyFileError for 0-byte or blank-text PDFs', async () => {
+    await expect(parsePdf(Buffer.alloc(0))).rejects.toThrow(EmptyFileError);
+
+    const blankPdf = await makePdfBuffer(['   ', '']);
+    await expect(parsePdf(blankPdf)).rejects.toThrow(EmptyFileError);
+  });
+
+  it('throws MalformedFileError on invalid PDF bytes', async () => {
+    await expect(parsePdf(Buffer.from('corrupt-bytes'))).rejects.toThrow(
+      MalformedFileError
+    );
+    await expect(parsePdf(Buffer.from('%PDF-1.7\ncorrupted-body'))).rejects.toThrow(
+      MalformedFileError
+    );
+  });
+});
+
+describe('Zod ParsedItem Validation', () => {
+  it('flags invalid records missing required fields without failing valid siblings', () => {
+    const result = validateParsedRecords([
+      {
+        part_number: '6205-2RS1',
+        product_name: 'Deep Groove Ball Bearing',
+        manufacturer: 'SKF',
+        size: '25x52x15 mm',
+        source_row: 2,
+      },
+      {
+        part_number: '   ',
+        product_name: 'Missing Part Number Row',
+        manufacturer: 'Siemens',
+        source_row: 3,
+      },
+      {
+        part_number: '3RV2011-1JA10',
+        product_name: '',
+        manufacturer: 'Siemens',
+        source_row: 4,
+      },
+    ]);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.validation_errors).toHaveLength(2);
+    expect(result.validation_errors[0]).toMatchObject({
+      source_row: 3,
+      field: 'part_number',
+    });
+    expect(result.validation_errors[1]).toMatchObject({
+      source_row: 4,
+      field: 'product_name',
+    });
+    expect(result.preview_rows[1].validation_status).toBe('INVALID');
+    expect(result.preview_rows[2].validation_status).toBe('INVALID');
+  });
+
+  it('rejects invalid ParsedItem objects directly via ParsedItemSchema', () => {
+    const bad = ParsedItemSchema.safeParse({
+      part_number: '',
+      product_name: 'Test Valve',
+    });
+    expect(bad.success).toBe(false);
+  });
+});

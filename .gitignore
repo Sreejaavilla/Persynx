@@ -17,3 +17,6 @@ out/
 Thumbs.db
 
 coverage/
+uploads/*
+!uploads/.gitkeep
+*.tsbuildinfo
