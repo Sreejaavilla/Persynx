@@ -1,19 +1,35 @@
 # Persynx
 
-AI-Powered Industrial Product Research & ERP Sync.
-
-Persynx ingests industrial product catalogs and Bills of Materials (`.xlsx`, `.xls`, `.pdf`), normalizes and validates product records against a shared `ParsedItem` contract, supports manual Excel column remapping, and provides a Next.js + Tailwind CSS review UI.
+Persynx is an application for importing industrial product catalogs and Bills of Materials (`.xlsx`, `.xls`, `.pdf`), extracting structured product records, validating them, and preparing them for ERP synchronization.
 
 ---
 
-## Project Structure
+## Project Scope: Person B vs. Person A
+
+### Completed by Person B
+- **Shared `ParsedItem` contract** ([types/parsed-item.ts](types/parsed-item.ts)): Five-field TypeScript interface and Zod schema (`part_number`, `product_name`, `manufacturer?`, `size?`, `source_row?`).
+- **Excel parser** (`backend/src/parsers/excelParser.ts`): Reads `.xlsx` and `.xls` files, detects header rows (including messy layouts with merged banners, blank rows, and extra columns), suggests column mappings, and supports manual remapping.
+- **PDF parser** (`backend/src/parsers/pdfParser.ts`): Extracts text from PDFs, parses tabular rows, key-value blocks, and multi-line catalog cards, and returns warnings when extraction is uncertain.
+- **File upload API** (`backend/src/routes/uploadRoutes.ts`, `backend/src/middleware/upload.ts`): Express + Multer endpoints for uploading, validating, remapping, and clearing files stored in `uploads/`.
+- **Frontend UI** (`frontend/`): Next.js + Tailwind CSS pages for file upload (`/upload`), drag-and-drop selection, upload progress, manual Excel column-mapping dropdowns, warnings/errors, product preview table, and a `/login` page ready for backend auth integration.
+- **Benchmarks & tests** (`benchmark/`, `backend/tests/`): Synthetic Excel/PDF benchmarks, two real-world AutomationDirect PDF samples, and 22 Vitest tests.
+
+### Pending Integration with Person A
+Person A owns the database, migrations, authentication backend, ERP product records, batch persistence, and duplicate checking. Those modules are not in this repository yet.
+
+- **Authentication (`/login`)**: The login page renders a form and explicitly reports that backend auth integration is pending. It does not fake sign-in or generate mock tokens.
+- **Batch persistence & duplicate checking**: `POST /upload` returns parsed and validated items locally. No batch database writes or duplicate-check results are fabricated.
+
+---
+
+## Repository Structure
 
 ```text
 Persynx/
-├── backend/              # Express + Multer upload API, Excel/PDF parsers, Vitest tests
+├── backend/              # Express upload API, Excel/PDF parsers, Vitest tests
 │   ├── src/
-│   │   ├── config.ts
 │   │   ├── app.ts
+│   │   ├── config.ts
 │   │   ├── server.ts
 │   │   ├── middleware/upload.ts
 │   │   ├── parsers/
@@ -24,16 +40,16 @@ Persynx/
 │   │   ├── routes/uploadRoutes.ts
 │   │   └── scripts/
 │   └── tests/
-├── frontend/             # Next.js + Tailwind CSS ingestion & login UI (Person B)
+├── frontend/             # Next.js + Tailwind CSS UI (Person B)
 │   └── src/
-│       ├── app/
+│       ├── app/          # /login, /upload, /
 │       ├── components/
 │       └── lib/
 ├── types/
-│   └── parsed-item.ts    # Shared ParsedItem contract (@persynx/types)
-├── docs/                 # Real-world PDF evaluation notes
-├── benchmark/            # Benchmark Excel/PDF datasets & real-world PDF samples
-├── uploads/              # Uploaded file storage (gitignored except .gitkeep)
+│   └── parsed-item.ts    # Shared ParsedItem interface and Zod schema (@persynx/types)
+├── docs/                 # Real-world PDF parser test notes
+├── benchmark/            # Benchmark Excel/PDF files and real-world PDF samples
+├── uploads/              # Uploaded files at runtime (gitignored except .gitkeep)
 ├── .gitignore
 ├── README.md
 └── package.json
@@ -41,53 +57,47 @@ Persynx/
 
 ---
 
-## Installation & Setup
+## Tech Stack & Libraries
 
-**Prerequisites**: Node.js >= 20, npm >= 10.
+- **Language & Workspaces**: TypeScript, Node.js (>= 20), npm workspaces (`@persynx/types`, `@persynx/backend`, `@persynx/frontend`)
+- **Backend**: Express, Multer (`2.x`), `xlsx` (SheetJS), `pdf-parse` (`2.x`), Zod, `cors`, `dotenv`
+- **Frontend**: Next.js (`15.x`), React (`19.x`), Tailwind CSS (`4.x`), `lucide-react`
+- **Testing & Tooling**: Vitest, Supertest, `tsx`, `pdfkit` (used only to generate the synthetic benchmark PDF)
 
-1. Install workspace dependencies:
+---
+
+## Setup & Running Locally
+
+### 1. Install and build shared types
 
 ```bash
 npm install
-```
-
-2. Build the shared contract package (`@persynx/types`):
-
-```bash
 npm run build:types
 ```
 
-3. Configure environment files if overriding defaults:
+### 2. Optional environment files
 
 ```bash
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env.local
 ```
 
-### Environment Variables
+- `backend/.env`: `PORT` (`4000`), `UPLOAD_DIR` (`../uploads`), `MAX_UPLOAD_SIZE_MB` (`10`), `CORS_ORIGIN` (`http://localhost:3000`)
+- `frontend/.env.local`: `NEXT_PUBLIC_API_URL` (`http://localhost:4000`), `NEXT_PUBLIC_AUTH_API_URL` (optional, unused until Person A provides the auth endpoint)
 
-- **`backend/.env`**:
-  - `PORT` (default `4000`)
-  - `UPLOAD_DIR` (default `../uploads`)
-  - `MAX_UPLOAD_SIZE_MB` (default `10`)
-  - `CORS_ORIGIN` (default `http://localhost:3000`)
-- **`frontend/.env.local`**:
-  - `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`)
-  - `NEXT_PUBLIC_AUTH_API_URL` (optional, for Person A's auth endpoint once available)
+### 3. Start backend and frontend
 
----
-
-## Running Frontend & Backend
+Run in two terminals from the repository root (`Persynx/`):
 
 ```bash
-# Terminal 1 — Backend parser & upload API (http://localhost:4000)
+# Terminal 1 — Backend API (http://localhost:4000)
 npm run dev:backend
 
-# Terminal 2 — Frontend Next.js UI (http://localhost:3000)
+# Terminal 2 — Frontend UI (http://localhost:3000)
 npm run dev:frontend
 ```
 
-Production build & start:
+Production build and start:
 
 ```bash
 npm run build
@@ -100,65 +110,52 @@ npm run start:frontend
 ## Running Tests
 
 ```bash
-# Run backend & parser Vitest suite
+# Run backend parser and upload API tests (Vitest)
 npm test
 
-# Measure benchmark accuracy on synthetic Excel & PDF benchmarks
+# Measure parsing accuracy against benchmark/ground_truth.json
 npm run measure:accuracy
 
-# Frontend TypeScript check
+# Check frontend TypeScript types
 npm run typecheck --workspace=frontend
 ```
 
 ---
 
-## Supported Upload Formats & Restrictions
+## How Upload & Parsing Work
 
-- **Supported extensions**: `.xlsx`, `.xls`, `.pdf`
-- **Validation checks**:
-  - File extension + MIME type validation in Multer
-  - Binary magic-byte verification (ZIP signature for `.xlsx`, OLE2/XML for `.xls`, `%PDF-` header for `.pdf`)
-  - Maximum upload size: **10 MB** by default (`MAX_UPLOAD_SIZE_MB`), returning HTTP `413` if exceeded
-  - Path traversal sanitization and unique UUID-prefixed filenames in `uploads/`
-  - Automatic cleanup of invalid/empty/malformed uploaded files and manual `DELETE /upload/:fileId` support
+1. **Upload**: The user drops or selects a file on `/upload` (or posts `multipart/form-data` with field `file` to `POST /upload`).
+2. **File checks**: Multer validates the file extension, MIME type, and size limit, saves the file to `uploads/` with a sanitized UUID-prefixed name, and verifies binary magic bytes (ZIP for `.xlsx`, OLE2/XML for `.xls`, `%PDF-` for `.pdf`). Invalid, empty, or malformed files are deleted immediately.
+3. **Parsing**:
+   - Excel files go to `parseExcel(file, options)`. If required columns (`part_number`, `product_name`) cannot be auto-mapped, the API returns `422` with `available_columns` and a `file_id` so the user can map columns in the UI and call `POST /upload/:fileId/remap`.
+   - PDF files go to `parsePdf(file)`.
+4. **Validation & preview**: Every extracted record is validated with `ParsedItemSchema` (Zod). The API returns valid `items`, `preview_rows` (with `VALID` / `WARNING` / `INVALID` status), `warnings`, and `validation_errors`.
+5. **Cleanup**: Clicking **Clear Upload** calls `DELETE /upload/:fileId` to remove the temporary file from `uploads/`.
+
+### Available Backend Endpoints
+
+- `GET /health` — Service health check
+- `POST /upload` — Upload and parse `.xlsx`, `.xls`, or `.pdf` (accepts optional `column_mapping` JSON and `sheet_name`)
+- `POST /upload/:fileId/remap` — Re-parse a previously uploaded Excel file with user-selected column mappings
+- `DELETE /upload/:fileId` — Remove an uploaded file from `uploads/`
 
 ---
 
-## Supported Excel Column Aliases
+## Supported Formats, Excel Aliases & PDF Limitations
 
-The Excel parser (`parseExcel`) scans the top rows to auto-detect headers (skipping wide merged title banners, propagating vertical header merges, ignoring blank rows and extra columns) and maps:
+### File Restrictions
+- **Extensions**: `.xlsx`, `.xls`, `.pdf`
+- **Max size**: `10 MB` by default (`MAX_UPLOAD_SIZE_MB`), returning HTTP `413` if exceeded
 
+### Supported Excel Column Aliases
 - **Part Number** (`part_number`, required): `Part Number`, `Part No`, `Part #`, `PN`, `P/N`, `SKU`, `Item Code`, `Item No`, `Item Number`, `Catalog No`, `MPN`, `Model No`, `Product Code`, `Article No`, `Order Code`, `Material No`
 - **Product Name** (`product_name`, required): `Product Name`, `Name`, `Description`, `Product Description`, `Item Description`, `Item Name`, `Title`, `Desc`, `Part Name`, `Material Description`
 - **Manufacturer** (`manufacturer`, optional): `Manufacturer`, `Brand`, `Mfg`, `Mfr`, `Make`, `Vendor`, `Supplier`, `OEM`, `Producer`, `Company`
 - **Size** (`size`, optional): `Size`, `Spec`, `Specification`, `Specifications`, `Dimensions`, `Dimension`, `Size / Spec`, `Dimensions / Spec`, `Rating`, `Capacity`
 
-If required columns cannot be auto-mapped, `POST /upload` returns `422 MISSING_REQUIRED_COLUMNS` with `available_columns` and `file_id`, allowing manual column mapping via the UI dropdowns or `POST /upload/:fileId/remap`.
-
----
-
-## PDF Extraction Approach & Parser Limitations
-
-### PDF Extraction Approach (`parsePdf`)
-1. Extracts per-page text with `pdf-parse` (`PDFParse` v2.x, preserving tab cell separators where horizontal gaps exist).
-2. Strips page headers, footers, URLs, and horizontal divider noise.
-3. Attempts structured extraction across three layout patterns:
-   - **Key-Value blocks** (`Part Number: ...`, `Product Name: ...`)
-   - **Multi-line catalog cards** (`<PART_NUMBER> [\t $PRICE]` followed by title and specification lines)
-   - **Tabular / delimited rows** (tab, pipe, multi-space, or single-space rows anchored by validated part numbers, known OEM names, and unit/spec patterns)
-4. Validates all candidate items with `ParsedItemSchema` (Zod) and attaches `source_row` (1-based page number) plus warnings for heuristic splits or missing optional fields.
-
-### Known Parser Limitations
-- **Image-only / scanned PDFs**: No OCR is performed; PDFs without embedded text streams fail with `EMPTY_FILE`.
-- **Unstructured datasheet prose & engineering pinout tables**: Manufacturer PDFs containing wiring diagrams, compliance code lists, or numeric-only consumption matrices can still produce partial rows or miss records embedded inside complex multi-column graphics (see [docs/real-world-pdf-testing.md](docs/real-world-pdf-testing.md)).
-- **Unknown manufacturers**: When a manufacturer name is not in the recognized OEM list and not explicitly structured in an Excel column, `manufacturer` is left `undefined` rather than guessed.
-- **Excel multi-sheet default**: Reads the first worksheet unless `sheetName` is explicitly provided.
-
----
-
-## Current Integration Status with Person A
-
-Person A owns the database schema (Prisma), authentication backend, ERP product records, batch persistence, and duplicate checking. Those modules are **not yet present** in this repository (`origin/feature/person-a-backend` and `main` currently contain only the initial project skeleton).
-
-- `POST /upload` and `POST /upload/:fileId/remap` return validated `ParsedItem[]` conforming to [types/parsed-item.ts](types/parsed-item.ts).
-- The `/login` page and `/upload` workspace clearly indicate that Person A's authentication, batch persistence, and duplicate-checking APIs are **pending integration** (no fake login tokens or fake duplicate results are generated).
+### PDF Extraction Approach & Known Limitations
+- `parsePdf` extracts text per page using `pdf-parse`, skips headers/footers/URLs, and looks for key-value blocks, multi-line catalog cards (`<PART_NUMBER> [$PRICE]` followed by title and spec lines), or tabular rows. It leaves missing fields `undefined` rather than guessing and emits warnings when heuristics are uncertain.
+- **No OCR**: Scanned or image-only PDFs have no text layer and fail with `EMPTY_FILE`.
+- **Complex datasheet layouts**: Pinout tables, diagram callouts, and numeric matrices can still produce partial rows or miss items embedded in graphics (see [docs/real-world-pdf-testing.md](docs/real-world-pdf-testing.md)).
+- **Unknown manufacturers**: If an OEM name is not in the parser's built-in list, `manufacturer` stays empty (`undefined`).
+- **Excel default sheet**: `parseExcel` reads the first worksheet unless `sheetName` is passed.
