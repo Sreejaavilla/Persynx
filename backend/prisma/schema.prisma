@@ -1,0 +1,112 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum BatchStatus {
+  UPLOADED
+  PARSING
+  PARSED
+  PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("batch_status")
+}
+
+enum BatchItemStatus {
+  PENDING
+  PROCESSING
+  MATCHED
+  RESEARCHED
+  SYNCED
+  FAILED
+
+  @@map("batch_item_status")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  batches Batch[]
+
+  @@map("users")
+}
+
+model Batch {
+  id          String      @id @default(uuid()) @db.Uuid
+  filename    String
+  status      BatchStatus @default(UPLOADED)
+  createdById String      @map("created_by_id") @db.Uuid
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  createdBy User        @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  items     BatchItem[]
+
+  @@index([createdById])
+  @@index([status])
+  @@index([createdAt])
+  @@map("batches")
+}
+
+model BatchItem {
+  id                   String          @id @default(uuid()) @db.Uuid
+  batchId              String          @map("batch_id") @db.Uuid
+  partNumber           String          @map("part_number")
+  normalizedPartNumber String          @map("normalized_part_number")
+  productName          String          @map("product_name")
+  manufacturer         String?
+  size                 String?
+  status               BatchItemStatus @default(PENDING)
+  duplicateFlag        Boolean         @default(false) @map("duplicate_flag")
+  matchedErpId         String?         @map("matched_erp_id") @db.Uuid
+  matchScore           Float?          @map("match_score")
+  sourceRow            Int?            @map("source_row")
+  sourcePage           Int?            @map("source_page")
+  sourceUrl            String?         @map("source_url")
+  fetchedAt            DateTime?       @map("fetched_at")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+
+  batch      Batch       @relation(fields: [batchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  matchedErp ErpProduct? @relation(fields: [matchedErpId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([normalizedPartNumber])
+  @@index([batchId, normalizedPartNumber])
+  @@index([batchId, status])
+  @@index([batchId, duplicateFlag])
+  @@index([status])
+  @@index([matchedErpId])
+  @@map("batch_items")
+}
+
+model ErpProduct {
+  id                   String   @id @default(uuid()) @db.Uuid
+  partNumber           String   @map("part_number")
+  normalizedPartNumber String   @map("normalized_part_number")
+  productName          String   @map("product_name")
+  manufacturer         String?
+  size                 String?
+  specs                Json?
+  imagePath            String?  @map("image_path")
+  datasheetPath        String?  @map("datasheet_path")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  matchedItems BatchItem[]
+
+  @@index([normalizedPartNumber, manufacturer])
+  @@index([productName])
+  @@map("erp_products")
+}
