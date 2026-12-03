@@ -1,0 +1,28 @@
+{
+  "name": "persynx",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Persynx — AI-Powered Industrial Product Research & ERP Sync",
+  "workspaces": [
+    "types",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=types && npm run build --workspace=backend && npm run build --workspace=frontend",
+    "build:types": "npm run build --workspace=types",
+    "build:backend": "npm run build --workspace=backend",
+    "build:frontend": "npm run build --workspace=frontend",
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "start:backend": "npm run start --workspace=backend",
+    "start:frontend": "npm run start --workspace=frontend",
+    "test": "npm run test --workspace=backend",
+    "test:backend": "npm run test --workspace=backend",
+    "typecheck": "npm run typecheck --workspace=types && npm run typecheck --workspace=backend && npm run typecheck --workspace=frontend",
+    "prisma:generate": "npm run prisma:generate --workspace=backend",
+    "prisma:migrate:status": "npm run prisma:migrate:status --workspace=backend",
+    "generate:benchmark": "npm run generate:benchmark --workspace=backend",
+    "measure:accuracy": "npm run measure:accuracy --workspace=backend"
+  }
+}

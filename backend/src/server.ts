@@ -3,7 +3,8 @@ import { disconnectPrisma } from './config/prisma.js';
 import { app } from './app.js';
 
 const server = app.listen(env.PORT, () => {
-  console.log(`Persynx backend listening on port ${env.PORT} (${env.NODE_ENV})`);
+  console.log(`Persynx backend listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+  console.log(`Upload directory: ${env.UPLOAD_DIR}`);
 });
 
 let isShuttingDown = false;
