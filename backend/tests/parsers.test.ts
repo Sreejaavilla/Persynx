@@ -3,7 +3,7 @@ import path from 'node:path';
 import PDFDocument from 'pdfkit';
 import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
-import { ParsedItemSchema } from '@persynix/shared';
+import { ParsedItemSchema } from '@persynx/types';
 import { parseExcel } from '../src/parsers/excelParser';
 import { parsePdf } from '../src/parsers/pdfParser';
 import {
@@ -14,6 +14,7 @@ import {
 import { validateParsedRecords } from '../src/parsers/validation';
 
 const BENCHMARK_DIR = path.resolve(__dirname, '../../benchmark');
+const REAL_WORLD_DIR = path.join(BENCHMARK_DIR, 'real-world');
 
 interface GroundTruthItem {
   part_number: string;
@@ -66,6 +67,9 @@ describe('Excel Parser', () => {
       expect(actual.manufacturer).toBe(expected.manufacturer);
       expect(actual.size).toBe(expected.size);
       expect(actual.source_row).toBe(idx + 2);
+      expect(Object.keys(actual).sort()).toEqual(
+        ['manufacturer', 'part_number', 'product_name', 'size', 'source_row'].sort()
+      );
     });
   });
 
@@ -180,7 +184,7 @@ describe('Excel Parser', () => {
 });
 
 describe('PDF Parser', () => {
-  it('parses benchmark_products.pdf with 25/25 accuracy', async () => {
+  it('parses benchmark_products.pdf with 25/25 accuracy and numeric source_row', async () => {
     const gt = loadGroundTruth();
     const res = await parsePdf(path.join(BENCHMARK_DIR, 'benchmark_products.pdf'));
 
@@ -195,8 +199,50 @@ describe('PDF Parser', () => {
       expect(match?.product_name).toBe(expected.product_name);
       expect(match?.manufacturer).toBe(expected.manufacturer);
       expect(match?.size).toBe(expected.size);
-      expect(typeof match?.source_row).toBe('string');
+      expect(typeof match?.source_row).toBe('number');
     });
+  });
+
+  it('parses real-world AutomationDirect CLICK analog I/O catalog PDF without fabricating fields or extracting prices as names', async () => {
+    const pdfPath = path.join(REAL_WORLD_DIR, 'automationdirect_click_analog_io.pdf');
+    const res = await parsePdf(pdfPath);
+
+    expect(res.valid_items).toBeGreaterThan(15);
+    expect(res.warnings.length).toBeGreaterThan(0);
+
+    // Verify specific real catalog products extracted accurately
+    const c004 = res.items.find((i) => i.part_number === 'C0-04AD-1');
+    expect(c004).toBeDefined();
+    expect(c004?.product_name).toBe('4-Channel Analog Current Input Module');
+    expect(c004?.source_row).toBe(1);
+
+    const screwdriver = res.items.find((i) => i.part_number === 'TW-SD-MSL-2');
+    expect(screwdriver).toBeDefined();
+    expect(screwdriver?.product_name).toBe('Insulated Slotted Screwdriver');
+    expect(screwdriver?.manufacturer).toBeUndefined(); // Not stated in card, never invented
+    expect(screwdriver?.source_row).toBe(11);
+
+    const antenna = res.items.find((i) => i.part_number === 'SE-ANT250');
+    expect(antenna).toBeDefined();
+    expect(antenna?.product_name).toBe('Wi-Fi/Bluetooth Dome Antenna');
+    expect(antenna?.source_row).toBe(11);
+
+    // Ensure standard codes & prices were NOT extracted as products/names
+    expect(res.items.some((i) => i.part_number === 'IEC60068-2-6')).toBe(false);
+    expect(res.items.some((i) => i.part_number === 'EN61000-4-2')).toBe(false);
+    expect(res.items.some((i) => /^\$\d+/.test(i.product_name))).toBe(false);
+  });
+
+  it('parses real-world AutomationDirect Productivity2000 P2-RS datasheet PDF', async () => {
+    const pdfPath = path.join(REAL_WORLD_DIR, 'automationdirect_p2_io.pdf');
+    const res = await parsePdf(pdfPath);
+
+    expect(res.valid_items).toBeGreaterThan(0);
+    const p2rs = res.items.find((i) => i.part_number === 'P2-RS' && i.source_row === 1);
+    expect(p2rs).toBeDefined();
+    expect(p2rs?.product_name).toBe('Remote Slave Module');
+    expect(res.items.some((i) => i.part_number === 'Productivity2000')).toBe(false);
+    expect(res.items.some((i) => i.part_number === 'RJ45')).toBe(false);
   });
 
   it('detects duplicate rows and emits warnings for unknown manufacturers in PDF', async () => {
@@ -271,7 +317,16 @@ describe('Zod ParsedItem Validation', () => {
     expect(result.preview_rows[2].validation_status).toBe('INVALID');
   });
 
-  it('rejects invalid ParsedItem objects directly via ParsedItemSchema', () => {
+  it('enforces exact 5-field ParsedItem contract via ParsedItemSchema', () => {
+    const good = ParsedItemSchema.safeParse({
+      part_number: '6205-2RS1',
+      product_name: 'Deep Groove Ball Bearing',
+      manufacturer: 'SKF',
+      size: '25x52x15 mm',
+      source_row: 2,
+    });
+    expect(good.success).toBe(true);
+
     const bad = ParsedItemSchema.safeParse({
       part_number: '',
       product_name: 'Test Valve',

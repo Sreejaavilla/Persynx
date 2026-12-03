@@ -5,7 +5,7 @@ import type {
   ColumnMappingTarget,
   ManualColumnMapping,
   MappingSuggestions,
-} from '@persynix/shared';
+} from '@/lib/types';
 
 interface ColumnMappingPanelProps {
   availableColumns: string[];

@@ -2,13 +2,11 @@ import fs from 'node:fs';
 import * as XLSX from 'xlsx';
 import {
   ColumnMappingTarget,
-  ManualColumnMapping,
-  MappingSuggestions,
-} from '@persynix/shared';
-import {
   EmptyFileError,
   ExcelParseOptions,
   MalformedFileError,
+  ManualColumnMapping,
+  MappingSuggestions,
   MissingColumnsError,
   ParseResult,
   ParserFileInput,

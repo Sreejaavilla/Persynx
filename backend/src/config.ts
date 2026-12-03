@@ -11,8 +11,6 @@ export interface AppConfig {
   maxUploadSizeBytes: number;
   maxUploadSizeMb: number;
   corsOrigin: string;
-  personAApiUrl: string | null;
-  personATimeoutMs: number;
 }
 
 export function loadConfig(): AppConfig {
@@ -23,9 +21,6 @@ export function loadConfig(): AppConfig {
     ? path.resolve(process.cwd(), uploadDirEnv)
     : DEFAULT_UPLOAD_DIR;
 
-  const personAApiUrlRaw = process.env.PERSON_A_API_URL?.trim();
-  const personAApiUrl = personAApiUrlRaw ? personAApiUrlRaw.replace(/\/+$/, '') : null;
-
   return {
     port: Number.isFinite(port) && port > 0 ? port : 4000,
     uploadDir,
@@ -35,8 +30,6 @@ export function loadConfig(): AppConfig {
       1024 *
       1024,
     corsOrigin: process.env.CORS_ORIGIN?.trim() || 'http://localhost:3000',
-    personAApiUrl,
-    personATimeoutMs: Number(process.env.PERSON_A_TIMEOUT_MS ?? 5000),
   };
 }
 

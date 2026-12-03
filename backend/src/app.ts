@@ -1,8 +1,6 @@
 import cors from 'cors';
 import express, { Express } from 'express';
-import { personAAdapter } from './adapters/personAAdapter';
 import { config } from './config';
-import { createAuthRouter } from './routes/authRoutes';
 import { createUploadRouter, UploadRouterOptions } from './routes/uploadRoutes';
 
 export interface CreateAppOptions extends UploadRouterOptions {
@@ -22,16 +20,13 @@ export function createApp(options?: CreateAppOptions): Express {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true }));
 
-  app.get('/health', async (_req, res) => {
-    const integration = await personAAdapter.getHealthStatus();
+  app.get('/health', (_req, res) => {
     res.status(200).json({
       status: 'ok',
-      service: 'persynx-backend-person-b',
-      integration,
+      service: 'persynx-parser-api',
     });
   });
 
-  app.use('/', createAuthRouter());
   app.use('/', createUploadRouter(options));
 
   return app;

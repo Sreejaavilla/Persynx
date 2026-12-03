@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
@@ -20,7 +19,7 @@ function makeExcelBuffer(aoa: unknown[][]): Buffer {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 
-describe('File Upload & Integration API', () => {
+describe('File Upload API', () => {
   let tempUploadDir: string;
   let app: ReturnType<typeof createApp>;
 
@@ -28,7 +27,7 @@ describe('File Upload & Integration API', () => {
     tempUploadDir = makeTempDir();
     app = createApp({
       uploadDir: tempUploadDir,
-      maxFileSizeBytes: 500 * 1024, // 500 KB for fast size-limit test
+      maxFileSizeBytes: 500 * 1024, // 500 KB for upload size restriction test
     });
   });
 
@@ -49,12 +48,8 @@ describe('File Upload & Integration API', () => {
     expect(res.body.valid_items).toBe(25);
     expect(res.body.items).toHaveLength(25);
     expect(res.body.mapping_suggestions.part_number.suggested_column).toBe('Part Number');
-    expect(res.body.batch_integration.status).toBe('NOT_CONFIGURED');
-    expect(res.body.preview_rows[0].status).toBe('PENDING');
-    expect(res.body.preview_rows[0].duplicate_result).toBeNull();
     expect(res.body.file_id).toBeTruthy();
 
-    // Verify clear upload deletes temporary file
     const clearRes = await request(app).delete(`/upload/${res.body.file_id}`);
     expect(clearRes.status).toBe(200);
     expect(clearRes.body.cleared).toBe(true);
@@ -178,74 +173,5 @@ describe('File Upload & Integration API', () => {
       });
     expect(bigRes.status).toBe(413);
     expect(bigRes.body.code).toBe('FILE_TOO_LARGE');
-  });
-
-  it('integrates with Person A mock backend for /auth/login and batch duplicate check when configured', async () => {
-    const mockServer = http.createServer((req, res) => {
-      if (req.url === '/health') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
-        return;
-      }
-      if (req.url === '/auth/login' && req.method === 'POST') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ token: 'mock-jwt-token', user: { email: 'ops@persynx.io' } }));
-        return;
-      }
-      if (req.url === '/batches' && req.method === 'POST') {
-        res.writeHead(201, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            batch_id: 'batch-123',
-            items: [
-              {
-                part_number: '6205-2RS1',
-                status: 'PENDING',
-                duplicate_result: 'EXACT',
-              },
-            ],
-          })
-        );
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-
-    await new Promise<void>((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
-    const address = mockServer.address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    const prevEnv = process.env.PERSON_A_API_URL;
-    process.env.PERSON_A_API_URL = `http://127.0.0.1:${port}`;
-
-    try {
-      const loginRes = await request(app)
-        .post('/auth/login')
-        .send({ email: 'ops@persynx.io', password: 'secret' });
-      expect(loginRes.status).toBe(200);
-      expect(loginRes.body.token).toBe('mock-jwt-token');
-
-      const buf = makeExcelBuffer([
-        ['Part Number', 'Product Name'],
-        ['6205-2RS1', 'Ball Bearing'],
-      ]);
-      const uploadRes = await request(app)
-        .post('/upload')
-        .set('Authorization', 'Bearer mock-jwt-token')
-        .attach('file', buf, {
-          filename: 'sync.xlsx',
-          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        });
-
-      expect(uploadRes.status).toBe(200);
-      expect(uploadRes.body.batch_integration.status).toBe('SYNCED');
-      expect(uploadRes.body.batch_integration.batch_id).toBe('batch-123');
-      expect(uploadRes.body.preview_rows[0].duplicate_result).toBe('EXACT');
-
-      await request(app).delete(`/upload/${uploadRes.body.file_id}`);
-    } finally {
-      process.env.PERSON_A_API_URL = prevEnv;
-      await new Promise<void>((resolve) => mockServer.close(() => resolve()));
-    }
   });
 });

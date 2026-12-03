@@ -1,5 +1,5 @@
 {
-  "name": "@persynix/backend",
+  "name": "@persynx/backend",
   "version": "1.0.0",
   "private": true,
   "main": "./dist/server.js",
@@ -14,7 +14,7 @@
     "measure:accuracy": "tsx src/scripts/measureAccuracy.ts"
   },
   "dependencies": {
-    "@persynix/shared": "*",
+    "@persynx/types": "*",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

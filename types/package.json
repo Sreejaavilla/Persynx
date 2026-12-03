@@ -1,9 +1,9 @@
 {
-  "name": "@persynix/shared",
+  "name": "@persynx/types",
   "version": "1.0.0",
   "private": true,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/parsed-item.js",
+  "types": "./dist/parsed-item.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"

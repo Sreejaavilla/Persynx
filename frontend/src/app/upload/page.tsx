@@ -1,11 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Database,
-  FileCheck2,
+  Clock,
   Layers,
   XCircle,
 } from 'lucide-react';
@@ -13,7 +12,7 @@ import type {
   ManualColumnMapping,
   MappingSuggestions,
   UploadResponse,
-} from '@persynix/shared';
+} from '@/lib/types';
 import { AppHeader } from '@/components/AppHeader';
 import { ColumnMappingPanel } from '@/components/ColumnMappingPanel';
 import { FileDropzone } from '@/components/FileDropzone';
@@ -22,8 +21,6 @@ import { WarningsAndErrorsPanel } from '@/components/WarningsAndErrorsPanel';
 import {
   ApiRequestError,
   clearUploadedFile,
-  getIntegrationStatus,
-  IntegrationStatus,
   remapUploadedFile,
   uploadDocumentWithProgress,
 } from '@/lib/api';
@@ -42,11 +39,6 @@ function extractInitialMapping(
 }
 
 export default function UploadWorkspacePage() {
-  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
-  const [authMode, setAuthMode] = useState<'authenticated' | 'standalone' | null>(null);
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isRemapping, setIsRemapping] = useState(false);
@@ -62,31 +54,6 @@ export default function UploadWorkspacePage() {
   const [manualMapping, setManualMapping] = useState<ManualColumnMapping>({});
   const [fatalError, setFatalError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('persynx_auth_token');
-      const mode = localStorage.getItem('persynx_auth_mode') as
-        | 'authenticated'
-        | 'standalone'
-        | null;
-      const email = localStorage.getItem('persynx_user_email');
-      setAuthToken(token);
-      setAuthMode(mode ?? 'standalone');
-      setUserEmail(email);
-    }
-
-    getIntegrationStatus()
-      .then(setIntegrationStatus)
-      .catch(() =>
-        setIntegrationStatus({
-          configured: false,
-          reachable: false,
-          base_url: null,
-          message: 'Backend server unreachable. Start @persynix/backend on port 4000.',
-        })
-      );
-  }, []);
-
   const runUpload = async (file: File, mappingOverride?: ManualColumnMapping) => {
     setSelectedFile(file);
     setIsUploading(true);
@@ -98,7 +65,6 @@ export default function UploadWorkspacePage() {
       const response = await uploadDocumentWithProgress({
         file,
         columnMapping: mappingOverride,
-        authToken,
         onProgress: setProgress,
       });
 
@@ -137,7 +103,6 @@ export default function UploadWorkspacePage() {
       const response = await remapUploadedFile({
         fileId,
         columnMapping: manualMapping,
-        authToken,
       });
       setUploadResult(response);
       setAvailableColumns(response.available_columns ?? availableColumns);
@@ -177,28 +142,28 @@ export default function UploadWorkspacePage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-100">
-      <AppHeader
-        integrationStatus={integrationStatus}
-        authMode={authMode}
-        userEmail={userEmail}
-        onSignOut={() => {
-          setAuthToken(null);
-          setAuthMode(null);
-          setUserEmail(null);
-        }}
-      />
+      <AppHeader />
 
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
-        {/* Top Summary Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
               Catalog &amp; BOM Ingestion Workspace
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Upload Excel or PDF product sheets, verify Zod schema validation, adjust Excel
-              column mappings, and review ERP sync readiness.
+              Upload Excel or PDF product sheets, inspect Zod schema validation, and
+              adjust Excel column mappings before downstream ERP sync.
             </p>
+          </div>
+        </div>
+
+        {/* Honest Integration Notice */}
+        <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+          <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+          <div>
+            <span className="font-semibold">ERP Batch Sync &amp; Duplicate Check Pending:</span>{' '}
+            Person A&apos;s batch persistence and duplicate-checking APIs are not yet connected.
+            Records below reflect live parser extraction and Zod validation only.
           </div>
         </div>
 
@@ -227,7 +192,7 @@ export default function UploadWorkspacePage() {
                 {uploadResult.valid_items}
               </div>
               <div className="mt-1 text-[11px] text-slate-500">
-                Ready for Person A batch queue
+                Conforms to shared ParsedItem contract
               </div>
             </div>
 
@@ -240,7 +205,7 @@ export default function UploadWorkspacePage() {
                 {uploadResult.warnings.length}
               </div>
               <div className="mt-1 text-[11px] text-slate-500">
-                Duplicates, missing optional fields
+                Duplicates, missing optional fields, heuristics
               </div>
             </div>
 
@@ -259,34 +224,6 @@ export default function UploadWorkspacePage() {
           </div>
         )}
 
-        {/* Person A Integration Banner */}
-        {uploadResult?.batch_integration && (
-          <div
-            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
-              uploadResult.batch_integration.status === 'SYNCED'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-sky-200 bg-sky-50/70 text-slate-800'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <Database className="h-4 w-4 shrink-0 text-sky-700" />
-              <div>
-                <span className="font-semibold">
-                  Person A Batch &amp; Duplicate Integration ({uploadResult.batch_integration.status}):
-                </span>{' '}
-                {uploadResult.batch_integration.message}
-              </div>
-            </div>
-            {uploadResult.batch_integration.batch_id && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 font-mono-code font-semibold text-emerald-800 ring-1 ring-emerald-200">
-                <FileCheck2 className="h-3.5 w-3.5" />
-                Batch: {uploadResult.batch_integration.batch_id}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* 1. Upload Zone */}
         <FileDropzone
           selectedFile={selectedFile}
           isUploading={isUploading}
@@ -298,14 +235,12 @@ export default function UploadWorkspacePage() {
           onClear={handleClear}
         />
 
-        {/* Warnings & Errors */}
         <WarningsAndErrorsPanel
           warnings={uploadResult?.warnings ?? []}
           validationErrors={uploadResult?.validation_errors ?? []}
           fatalError={fatalError}
         />
 
-        {/* 2. Excel Manual Column Mapping */}
         {availableColumns.length > 0 && (
           <ColumnMappingPanel
             availableColumns={availableColumns}
@@ -318,7 +253,6 @@ export default function UploadWorkspacePage() {
           />
         )}
 
-        {/* 3. Parsed Preview Table */}
         {uploadResult && (
           <ProductPreviewTable
             rows={uploadResult.preview_rows}

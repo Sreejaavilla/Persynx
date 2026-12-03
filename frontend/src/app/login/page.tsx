@@ -1,87 +1,34 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import {
-  AlertCircle,
-  ArrowRight,
-  Cpu,
-  KeyRound,
-  Loader2,
-  ShieldCheck,
-  Unplug,
-} from 'lucide-react';
+import { FormEvent, useState } from 'react';
+import Link from 'next/link';
+import { ArrowRight, Clock, Cpu, Info, KeyRound } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
-import {
-  ApiRequestError,
-  getIntegrationStatus,
-  IntegrationStatus,
-  loginWithPersonA,
-} from '@/lib/api';
+
+const AUTH_API_URL = process.env.NEXT_PUBLIC_AUTH_API_URL?.replace(/\/+$/, '') || '';
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    getIntegrationStatus()
-      .then(setIntegrationStatus)
-      .catch(() =>
-        setIntegrationStatus({
-          configured: false,
-          reachable: false,
-          base_url: null,
-          message: 'Backend parser service is offline or unreachable.',
-        })
-      );
-  }, []);
-
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setIsSubmitting(true);
-
-    try {
-      const result = await loginWithPersonA({ email, password });
-      if (typeof window !== 'undefined') {
-        if (result.token) {
-          localStorage.setItem('persynx_auth_token', result.token);
-        }
-        localStorage.setItem('persynx_auth_mode', 'authenticated');
-        localStorage.setItem('persynx_user_email', email);
-      }
-      router.push('/upload');
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        setErrorMsg(err.message);
-      } else {
-        setErrorMsg('Unable to connect to authentication service.');
-      }
-    } finally {
-      setIsSubmitting(false);
+    if (!AUTH_API_URL) {
+      setNotice(
+        'Authentication backend integration is pending. Person A has not yet provided or deployed the authentication API endpoint.'
+      );
+      return;
     }
-  };
 
-  const handleStandaloneMode = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('persynx_auth_token');
-      localStorage.setItem('persynx_auth_mode', 'standalone');
-      localStorage.setItem('persynx_user_email', 'Standalone Parser Operator');
-    }
-    router.push('/upload');
+    setNotice(
+      `Configured auth target (${AUTH_API_URL}) is ready for Person A's finalized auth contract.`
+    );
   };
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-100">
-      <AppHeader
-        integrationStatus={integrationStatus}
-        authMode={null}
-        userEmail={null}
-      />
+      <AppHeader />
 
       <main className="mx-auto flex w-full max-w-5xl flex-1 items-center justify-center px-4 py-12 sm:px-6">
         <div className="grid w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg md:grid-cols-5">
@@ -92,31 +39,22 @@ export default function LoginPage() {
                 <Cpu className="h-6 w-6 text-sky-400" />
               </div>
               <h1 className="text-xl font-semibold tracking-tight text-white">
-                Persynx Ingestion Portal
+                Persynx Operator Portal
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                Sign in with your Person A ERP credentials to upload Excel BOMs and PDF
-                supplier catalogs, validate part schemas, and queue batches for duplicate
-                checking.
+                Sign in once Person A&apos;s authentication service is integrated to
+                persist batches and run ERP duplicate checks.
               </p>
             </div>
 
             <div className="mt-8 rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-slate-200">
-                {integrationStatus?.configured && integrationStatus.reachable ? (
-                  <>
-                    <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                    <span>Auth Service Connected</span>
-                  </>
-                ) : (
-                  <>
-                    <Unplug className="h-4 w-4 text-amber-400" />
-                    <span>Person A Auth Adapter Status</span>
-                  </>
-                )}
+              <div className="flex items-center gap-2 font-semibold text-amber-300">
+                <Clock className="h-4 w-4 shrink-0" />
+                <span>Integration Status: Pending Person A</span>
               </div>
               <p className="mt-1.5 leading-relaxed text-slate-400">
-                {integrationStatus?.message ?? 'Checking /integration/status...'}
+                Authentication, database persistence, and duplicate-checking APIs are
+                owned by Person A and are not yet connected.
               </p>
             </div>
           </div>
@@ -128,16 +66,16 @@ export default function LoginPage() {
                 Operator Sign In
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Authenticates against Person A&apos;s <code className="font-mono-code">POST /auth/login</code> endpoint.
+                Frontend login form prepared for Person A&apos;s authentication contract.
               </p>
             </div>
 
-            {errorMsg && (
-              <div className="mb-5 flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            {notice && (
+              <div className="mb-5 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <div>
-                  <p className="font-semibold">Sign-In Notice</p>
-                  <p className="mt-0.5 text-rose-800">{errorMsg}</p>
+                  <p className="font-semibold">Backend Integration Pending</p>
+                  <p className="mt-0.5 text-amber-900">{notice}</p>
                 </div>
               </div>
             )}
@@ -181,34 +119,22 @@ export default function LoginPage() {
 
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800"
               >
-                {isSubmitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <KeyRound className="h-4 w-4 text-sky-400" />
-                )}
-                Sign In to Persynx
+                <KeyRound className="h-4 w-4 text-sky-400" />
+                Sign In (Pending Backend Integration)
               </button>
             </form>
 
-            <div className="my-6 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200" />
-              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                Or when Person A backend is offline
-              </span>
-              <div className="h-px flex-1 bg-slate-200" />
+            <div className="mt-6 border-t border-slate-200 pt-5">
+              <Link
+                href="/upload"
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              >
+                Open Document Upload &amp; Parser Workspace
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
-
-            <button
-              type="button"
-              onClick={handleStandaloneMode}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-            >
-              Continue in Standalone Parser Mode (No ERP Sync)
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
           </div>
         </div>
       </main>

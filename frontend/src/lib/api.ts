@@ -2,20 +2,10 @@ import type {
   ManualColumnMapping,
   MappingSuggestions,
   UploadResponse,
-} from '@persynix/shared';
+} from './types';
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || 'http://localhost:4000';
-
-export const AUTH_BASE_URL =
-  process.env.NEXT_PUBLIC_AUTH_API_URL?.replace(/\/+$/, '') || API_BASE_URL;
-
-export interface IntegrationStatus {
-  configured: boolean;
-  reachable: boolean;
-  base_url: string | null;
-  message: string;
-}
 
 export interface ApiErrorResponse {
   success: false;
@@ -41,56 +31,9 @@ export class ApiRequestError extends Error {
   }
 }
 
-export async function getIntegrationStatus(): Promise<IntegrationStatus> {
-  const res = await fetch(`${API_BASE_URL}/integration/status`, {
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error('Failed to fetch backend integration status');
-  }
-  return res.json();
-}
-
-export async function loginWithPersonA(credentials: {
-  email: string;
-  password: string;
-}): Promise<{ token?: string; user?: Record<string, unknown>; raw: Record<string, unknown> }> {
-  const res = await fetch(`${AUTH_BASE_URL}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: credentials.email,
-      username: credentials.email,
-      password: credentials.password,
-    }),
-  });
-
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) {
-    const errMsg =
-      typeof data.message === 'string'
-        ? data.message
-        : `Authentication failed (HTTP ${res.status})`;
-    throw new ApiRequestError(errMsg, res.status, data as unknown as ApiErrorResponse);
-  }
-
-  const token =
-    (typeof data.token === 'string' && data.token) ||
-    (typeof data.access_token === 'string' && data.access_token) ||
-    (typeof data.accessToken === 'string' && data.accessToken) ||
-    undefined;
-
-  return {
-    token,
-    user: (data.user as Record<string, unknown> | undefined) ?? undefined,
-    raw: data,
-  };
-}
-
 export function uploadDocumentWithProgress(params: {
   file: File;
   columnMapping?: ManualColumnMapping;
-  authToken?: string | null;
   onProgress?: (percent: number) => void;
 }): Promise<UploadResponse> {
   return new Promise((resolve, reject) => {
@@ -102,10 +45,6 @@ export function uploadDocumentWithProgress(params: {
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE_URL}/upload`);
-
-    if (params.authToken) {
-      xhr.setRequestHeader('Authorization', `Bearer ${params.authToken}`);
-    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && params.onProgress) {
@@ -159,18 +98,10 @@ export function uploadDocumentWithProgress(params: {
 export async function remapUploadedFile(params: {
   fileId: string;
   columnMapping: ManualColumnMapping;
-  authToken?: string | null;
 }): Promise<UploadResponse> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (params.authToken) {
-    headers.Authorization = `Bearer ${params.authToken}`;
-  }
-
   const res = await fetch(`${API_BASE_URL}/upload/${encodeURIComponent(params.fileId)}/remap`, {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ column_mapping: params.columnMapping }),
   });
 

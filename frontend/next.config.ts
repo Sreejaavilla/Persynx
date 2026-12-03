@@ -1,7 +1,7 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  transpilePackages: ['@persynix/shared'],
+  transpilePackages: ['@persynx/types'],
 };
 
 export default nextConfig;

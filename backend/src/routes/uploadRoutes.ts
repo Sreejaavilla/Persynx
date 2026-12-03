@@ -2,15 +2,6 @@ import crypto from 'node:crypto';
 import { NextFunction, Request, Response, Router } from 'express';
 import multer from 'multer';
 import {
-  ManualColumnMapping,
-  ManualColumnMappingSchema,
-  UploadResponse,
-} from '@persynix/shared';
-import {
-  applyIntegrationUpdatesToPreview,
-  personAAdapter,
-} from '../adapters/personAAdapter';
-import {
   createUploadMiddleware,
   deleteRegisteredUpload,
   getRegisteredUpload,
@@ -23,7 +14,14 @@ import {
 } from '../middleware/upload';
 import { parseExcel } from '../parsers/excelParser';
 import { parsePdf } from '../parsers/pdfParser';
-import { MissingColumnsError, ParserError, ParseResult } from '../parsers/types';
+import {
+  ManualColumnMapping,
+  ManualColumnMappingSchema,
+  MissingColumnsError,
+  ParserError,
+  ParseResult,
+  UploadResponse,
+} from '../parsers/types';
 
 export interface UploadRouterOptions {
   uploadDir?: string;
@@ -157,7 +155,6 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
             : await parseExcel(uploadedFile.path, { manualMapping, sheetName });
       } catch (err) {
         if (err instanceof MissingColumnsError) {
-          // Retain file in registry so user can submit manual column mapping immediately
           registerUpload({
             fileId,
             storedPath: uploadedFile.path,
@@ -196,18 +193,6 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         createdAt: Date.now(),
       });
 
-      const integration = await personAAdapter.createBatchAndCheckDuplicates({
-        filename: cleanFilename,
-        fileType,
-        items: parseResult.items,
-        authorizationHeader: req.headers.authorization,
-      });
-
-      const previewRows = applyIntegrationUpdatesToPreview(
-        parseResult.preview_rows,
-        integration.itemUpdates
-      );
-
       const responseBody: UploadResponse = {
         success: true,
         file_id: fileId,
@@ -217,13 +202,12 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         valid_items: parseResult.valid_items,
         invalid_items: parseResult.invalid_items,
         items: parseResult.items,
-        preview_rows: previewRows,
+        preview_rows: parseResult.preview_rows,
         mapping_suggestions: parseResult.mapping_suggestions,
         available_columns: parseResult.available_columns,
         detected_header_row: parseResult.detected_header_row,
         warnings: parseResult.warnings,
         validation_errors: parseResult.validation_errors,
-        batch_integration: integration.summary,
       };
 
       res.status(200).json(responseBody);
@@ -280,18 +264,6 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         sheetName,
       });
 
-      const integration = await personAAdapter.createBatchAndCheckDuplicates({
-        filename: record.originalFilename,
-        fileType: 'excel',
-        items: parseResult.items,
-        authorizationHeader: req.headers.authorization,
-      });
-
-      const previewRows = applyIntegrationUpdatesToPreview(
-        parseResult.preview_rows,
-        integration.itemUpdates
-      );
-
       const responseBody: UploadResponse = {
         success: true,
         file_id: record.fileId,
@@ -301,13 +273,12 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         valid_items: parseResult.valid_items,
         invalid_items: parseResult.invalid_items,
         items: parseResult.items,
-        preview_rows: previewRows,
+        preview_rows: parseResult.preview_rows,
         mapping_suggestions: parseResult.mapping_suggestions,
         available_columns: parseResult.available_columns,
         detected_header_row: parseResult.detected_header_row,
         warnings: parseResult.warnings,
         validation_errors: parseResult.validation_errors,
-        batch_integration: integration.summary,
       };
 
       res.status(200).json(responseBody);

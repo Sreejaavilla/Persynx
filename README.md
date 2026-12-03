@@ -2,81 +2,62 @@
 
 AI-Powered Industrial Product Research & ERP Sync.
 
-Persynx ingests industrial product catalogs and Bills of Materials (Excel `.xlsx`/`.xls` and `.pdf`), normalizes and validates product records with shared Zod schemas, provides manual column-mapping overrides, and prepares validated batches for Person A's authentication, database persistence, and duplicate-checking backend.
+Persynx ingests industrial product catalogs and Bills of Materials (`.xlsx`, `.xls`, `.pdf`), normalizes and validates product records against a shared `ParsedItem` contract, supports manual Excel column remapping, and provides a Next.js + Tailwind CSS review UI.
 
 ---
 
-## Project Architecture (Person B Scope)
+## Project Structure
 
 ```text
 Persynx/
-├── benchmark/                    # Benchmark datasets & ground truth
-│   ├── benchmark_products.xlsx
-│   ├── benchmark_products_messy.xlsx
-│   ├── benchmark_products.pdf
-│   ├── ground_truth.json
-│   └── README.md
-├── shared/                       # @persynix/shared — Zod schemas & TypeScript contracts
-│   └── src/schemas/parsedItem.ts
-├── backend/                      # @persynix/backend — Express, Multer, Excel & PDF parsers
-│   └── src/
-│       ├── adapters/personAAdapter.ts
-│       ├── middleware/upload.ts
-│       ├── parsers/
-│       │   ├── excelParser.ts    # parseExcel(file, options)
-│       │   ├── pdfParser.ts      # parsePdf(file)
-│       │   ├── validation.ts
-│       │   └── types.ts
-│       ├── routes/
-│       │   ├── authRoutes.ts
-│       │   └── uploadRoutes.ts
-│       ├── scripts/
-│       │   ├── benchmarkData.ts
-│       │   ├── generateBenchmark.ts
-│       │   └── measureAccuracy.ts
-│       ├── app.ts
-│       ├── config.ts
-│       └── server.ts
-├── frontend/                     # @persynix/frontend — Next.js + Tailwind CSS industrial UI
+├── backend/              # Express + Multer upload API, Excel/PDF parsers, Vitest tests
+│   ├── src/
+│   │   ├── config.ts
+│   │   ├── app.ts
+│   │   ├── server.ts
+│   │   ├── middleware/upload.ts
+│   │   ├── parsers/
+│   │   │   ├── excelParser.ts
+│   │   │   ├── pdfParser.ts
+│   │   │   ├── types.ts
+│   │   │   └── validation.ts
+│   │   ├── routes/uploadRoutes.ts
+│   │   └── scripts/
+│   └── tests/
+├── frontend/             # Next.js + Tailwind CSS ingestion & login UI (Person B)
 │   └── src/
 │       ├── app/
-│       │   ├── login/page.tsx
-│       │   ├── upload/page.tsx
-│       │   └── page.tsx
 │       ├── components/
-│       └── lib/api.ts
-├── uploads/                      # Uploaded file storage (gitignored except .gitkeep)
-└── Person_B/                     # Person B module notes & handoff reference
+│       └── lib/
+├── types/
+│   └── parsed-item.ts    # Shared ParsedItem contract (@persynx/types)
+├── docs/                 # Real-world PDF evaluation notes
+├── benchmark/            # Benchmark Excel/PDF datasets & real-world PDF samples
+├── uploads/              # Uploaded file storage (gitignored except .gitkeep)
+├── .gitignore
+├── README.md
+└── package.json
 ```
 
 ---
 
-## Dependencies
+## Installation & Setup
 
-- **Runtime**: Node.js >= 20 (tested on Node v24.15.0), npm >= 10
-- **Shared (`@persynix/shared`)**: `zod`, `typescript`
-- **Backend (`@persynix/backend`)**: `express`, `multer` (2.x), `xlsx` (SheetJS), `pdf-parse` (2.x), `zod`, `cors`, `dotenv`; dev/test: `vitest`, `supertest`, `tsx`, `pdfkit`
-- **Frontend (`@persynix/frontend`)**: `next`, `react`, `react-dom`, `tailwindcss`, `@tailwindcss/postcss`, `lucide-react`
+**Prerequisites**: Node.js >= 20, npm >= 10.
 
----
-
-## Setup & Installation
-
-1. **Install all workspace dependencies:**
+1. Install workspace dependencies:
 
 ```bash
 npm install
 ```
 
-2. **Build the shared schema package:**
+2. Build the shared contract package (`@persynx/types`):
 
 ```bash
-npm run build:shared
+npm run build:types
 ```
 
-3. **Configure environment variables:**
-
-Copy `.env.example` files as needed:
+3. Configure environment files if overriding defaults:
 
 ```bash
 cp backend/.env.example backend/.env
@@ -85,39 +66,28 @@ cp frontend/.env.example frontend/.env.local
 
 ### Environment Variables
 
-#### `backend/.env`
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `4000` | Express server port |
-| `UPLOAD_DIR` | `../uploads` | Directory where uploaded files are stored |
-| `MAX_UPLOAD_SIZE_MB` | `10` | Maximum allowed upload file size in MB |
-| `CORS_ORIGIN` | `http://localhost:3000` | Allowed frontend origin |
-| `PERSON_A_API_URL` | *(empty)* | Base URL of Person A's backend (e.g. `http://localhost:5000`). Leave blank for standalone parser mode. |
-| `PERSON_A_TIMEOUT_MS` | `5000` | HTTP timeout when calling Person A endpoints |
-
-#### `frontend/.env.local`
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `NEXT_PUBLIC_API_URL` | `http://localhost:4000` | Person B Express backend base URL |
-| `NEXT_PUBLIC_AUTH_API_URL` | *(empty)* | Optional direct URL for Person A's `/auth/login`; defaults to `NEXT_PUBLIC_API_URL` adapter |
+- **`backend/.env`**:
+  - `PORT` (default `4000`)
+  - `UPLOAD_DIR` (default `../uploads`)
+  - `MAX_UPLOAD_SIZE_MB` (default `10`)
+  - `CORS_ORIGIN` (default `http://localhost:3000`)
+- **`frontend/.env.local`**:
+  - `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`)
+  - `NEXT_PUBLIC_AUTH_API_URL` (optional, for Person A's auth endpoint once available)
 
 ---
 
-## Running the Application
-
-Start backend and frontend in separate terminals (or build for production):
+## Running Frontend & Backend
 
 ```bash
-# Terminal 1 — Backend API (http://localhost:4000)
+# Terminal 1 — Backend parser & upload API (http://localhost:4000)
 npm run dev:backend
 
-# Terminal 2 — Frontend UI (http://localhost:3000)
+# Terminal 2 — Frontend Next.js UI (http://localhost:3000)
 npm run dev:frontend
 ```
 
-For production builds:
+Production build & start:
 
 ```bash
 npm run build
@@ -127,150 +97,68 @@ npm run start:frontend
 
 ---
 
-## Running Tests & Benchmark Accuracy
-
-Run the automated Vitest parser + upload API test suite:
+## Running Tests
 
 ```bash
+# Run backend & parser Vitest suite
 npm test
-```
 
-Measure benchmark parsing accuracy against `benchmark/ground_truth.json`:
-
-```bash
+# Measure benchmark accuracy on synthetic Excel & PDF benchmarks
 npm run measure:accuracy
-```
 
-Regenerate benchmark Excel/PDF files if needed:
-
-```bash
-npm run generate:benchmark
+# Frontend TypeScript check
+npm run typecheck --workspace=frontend
 ```
 
 ---
 
-## How to Upload Excel & PDF Files
+## Supported Upload Formats & Restrictions
 
-### Via Web UI
-
-1. Open `http://localhost:3000/login` to authenticate against Person A's `/auth/login` (or click **Continue in Standalone Parser Mode** when Person A's service is offline).
-2. On `/upload`, drag and drop a `.xlsx`, `.xls`, or `.pdf` file (or click to browse).
-3. Review parsed items, Zod validation statuses, warnings, and—for Excel files—adjust any column mappings using the **Excel Column Mapping** dropdowns and click **Apply Mapping & Re-Parse**.
-4. Use **Retry Parse** or **Clear Upload** at any time.
-
-### Via cURL
-
-```bash
-curl -X POST http://localhost:4000/upload \
-  -F "file=@benchmark/benchmark_products.xlsx"
-```
-
-With manual Excel column mapping:
-
-```bash
-curl -X POST http://localhost:4000/upload \
-  -F "file=@benchmark/benchmark_products_messy.xlsx" \
-  -F 'column_mapping={"part_number":"SKU / Item Code","product_name":"Description","manufacturer":"Brand","size":"Dimensions / Spec"}'
-```
+- **Supported extensions**: `.xlsx`, `.xls`, `.pdf`
+- **Validation checks**:
+  - File extension + MIME type validation in Multer
+  - Binary magic-byte verification (ZIP signature for `.xlsx`, OLE2/XML for `.xls`, `%PDF-` header for `.pdf`)
+  - Maximum upload size: **10 MB** by default (`MAX_UPLOAD_SIZE_MB`), returning HTTP `413` if exceeded
+  - Path traversal sanitization and unique UUID-prefixed filenames in `uploads/`
+  - Automatic cleanup of invalid/empty/malformed uploaded files and manual `DELETE /upload/:fileId` support
 
 ---
 
-## API Endpoint Documentation
+## Supported Excel Column Aliases
 
-### `GET /health`
-Returns service health and Person A integration status.
+The Excel parser (`parseExcel`) scans the top rows to auto-detect headers (skipping wide merged title banners, propagating vertical header merges, ignoring blank rows and extra columns) and maps:
 
-### `POST /upload`
-Accepts `multipart/form-data` with field `file` (`.xlsx`, `.xls`, or `.pdf`) and optional `column_mapping` JSON string / `sheet_name`.
-- Validates file extension, MIME type, file size limit (`413` on overflow), and binary magic bytes (`400` on spoofed/malformed files, automatically cleaning up temporary files).
-- Returns `200 OK`:
+- **Part Number** (`part_number`, required): `Part Number`, `Part No`, `Part #`, `PN`, `P/N`, `SKU`, `Item Code`, `Item No`, `Item Number`, `Catalog No`, `MPN`, `Model No`, `Product Code`, `Article No`, `Order Code`, `Material No`
+- **Product Name** (`product_name`, required): `Product Name`, `Name`, `Description`, `Product Description`, `Item Description`, `Item Name`, `Title`, `Desc`, `Part Name`, `Material Description`
+- **Manufacturer** (`manufacturer`, optional): `Manufacturer`, `Brand`, `Mfg`, `Mfr`, `Make`, `Vendor`, `Supplier`, `OEM`, `Producer`, `Company`
+- **Size** (`size`, optional): `Size`, `Spec`, `Specification`, `Specifications`, `Dimensions`, `Dimension`, `Size / Spec`, `Dimensions / Spec`, `Rating`, `Capacity`
 
-```json
-{
-  "success": true,
-  "file_id": "uuid",
-  "filename": "benchmark_products.xlsx",
-  "file_type": "excel",
-  "total_items": 25,
-  "valid_items": 25,
-  "invalid_items": 0,
-  "items": [
-    {
-      "part_number": "6205-2RS1",
-      "product_name": "Deep Groove Ball Bearing Sealed",
-      "manufacturer": "SKF",
-      "size": "25x52x15 mm",
-      "source_row": 2
-    }
-  ],
-  "preview_rows": [],
-  "mapping_suggestions": {},
-  "available_columns": ["Part Number", "Product Name", "Manufacturer", "Size"],
-  "detected_header_row": 1,
-  "warnings": [],
-  "validation_errors": [],
-  "batch_integration": {
-    "status": "NOT_CONFIGURED",
-    "batch_id": null,
-    "duplicate_check_status": "PENDING_INTEGRATION",
-    "message": "..."
-  }
-}
-```
-
-- Returns `422 Unprocessable Entity` (`MISSING_REQUIRED_COLUMNS`) if an Excel file has unrecognized headers, including `file_id`, `available_columns`, and `mapping_suggestions` so the client can immediately call `/upload/:fileId/remap`.
-
-### `POST /upload/:fileId/remap`
-Re-parses a previously uploaded Excel file using user-selected `column_mapping`:
-
-```json
-{
-  "column_mapping": {
-    "part_number": "SKU / Item Code",
-    "product_name": "Description",
-    "manufacturer": "Brand",
-    "size": "Dimensions / Spec"
-  }
-}
-```
-
-### `DELETE /upload/:fileId`
-Deletes the stored upload file from `/uploads` and clears the upload session.
-
-### `POST /auth/login`
-Forwards `{ email, username, password }` to `${PERSON_A_API_URL}/auth/login`. Returns `503 PERSON_A_NOT_CONFIGURED` when `PERSON_A_API_URL` is unset.
-
-### `GET /integration/status`
-Reports whether `PERSON_A_API_URL` is configured and reachable.
+If required columns cannot be auto-mapped, `POST /upload` returns `422 MISSING_REQUIRED_COLUMNS` with `available_columns` and `file_id`, allowing manual column mapping via the UI dropdowns or `POST /upload/:fileId/remap`.
 
 ---
 
-## Integration Requirements for Person A
+## PDF Extraction Approach & Parser Limitations
 
-Person A owns authentication, database migrations, ERP product records, batch creation/retrieval, and duplicate checking. Person B's `PersonAAdapter` (`backend/src/adapters/personAAdapter.ts`) integrates using the following contract when `PERSON_A_API_URL` is set:
+### PDF Extraction Approach (`parsePdf`)
+1. Extracts per-page text with `pdf-parse` (`PDFParse` v2.x, preserving tab cell separators where horizontal gaps exist).
+2. Strips page headers, footers, URLs, and horizontal divider noise.
+3. Attempts structured extraction across three layout patterns:
+   - **Key-Value blocks** (`Part Number: ...`, `Product Name: ...`)
+   - **Multi-line catalog cards** (`<PART_NUMBER> [\t $PRICE]` followed by title and specification lines)
+   - **Tabular / delimited rows** (tab, pipe, multi-space, or single-space rows anchored by validated part numbers, known OEM names, and unit/spec patterns)
+4. Validates all candidate items with `ParsedItemSchema` (Zod) and attaches `source_row` (1-based page number) plus warnings for heuristic splits or missing optional fields.
 
-1. **`GET /health`** — Returns `2xx` when Person A's service is up.
-2. **`POST /auth/login`** — Accepts `{ email?, username?, password }` and returns `{ token | access_token, user? }`.
-3. **`POST /batches`** — Accepts:
-   ```json
-   {
-     "filename": "benchmark_products.xlsx",
-     "file_type": "excel",
-     "items": [
-       {
-         "part_number": "6205-2RS1",
-         "product_name": "Deep Groove Ball Bearing Sealed",
-         "manufacturer": "SKF",
-         "size": "25x52x15 mm",
-         "source_row": 2,
-         "status": "PENDING",
-         "source_url": null,
-         "fetched_at": null
-       }
-     ]
-   }
-   ```
-   Expected response: `{ "batch_id": "...", "items": [{ "part_number": "...", "status": "PENDING", "duplicate_result": "EXACT" | "FUZZY" | "NONE", "source_url": null, "fetched_at": null }] }`.
-4. **`POST /batches/:batchId/duplicate-check`** (fallback if `/batches` does not inline `items`): Returns `{ "items": [{ "part_number": "...", "status": "PENDING", "duplicate_result": "EXACT" | "FUZZY" | "NONE" }] }`.
+### Known Parser Limitations
+- **Image-only / scanned PDFs**: No OCR is performed; PDFs without embedded text streams fail with `EMPTY_FILE`.
+- **Unstructured datasheet prose & engineering pinout tables**: Manufacturer PDFs containing wiring diagrams, compliance code lists, or numeric-only consumption matrices can still produce partial rows or miss records embedded inside complex multi-column graphics (see [docs/real-world-pdf-testing.md](docs/real-world-pdf-testing.md)).
+- **Unknown manufacturers**: When a manufacturer name is not in the recognized OEM list and not explicitly structured in an Excel column, `manufacturer` is left `undefined` rather than guessed.
+- **Excel multi-sheet default**: Reads the first worksheet unless `sheetName` is explicitly provided.
 
-When Person A's backend is not configured, Person B never fabricates duplicate results; preview rows honestly report `status: "PENDING"` and `duplicate_result: null` (`UNCHECKED` in the UI).
+---
+
+## Current Integration Status with Person A
+
+Person A owns the database schema (Prisma), authentication backend, ERP product records, batch persistence, and duplicate checking. Those modules are **not yet present** in this repository (`origin/feature/person-a-backend` and `main` currently contain only the initial project skeleton).
+
+- `POST /upload` and `POST /upload/:fileId/remap` return validated `ParsedItem[]` conforming to [types/parsed-item.ts](types/parsed-item.ts).
+- The `/login` page and `/upload` workspace clearly indicate that Person A's authentication, batch persistence, and duplicate-checking APIs are **pending integration** (no fake login tokens or fake duplicate results are generated).

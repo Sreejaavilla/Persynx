@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertTriangle, XCircle } from 'lucide-react';
-import type { ParseWarning, ValidationErrorDetail } from '@persynix/shared';
+import type { ParseWarning, ValidationErrorDetail } from '@/lib/types';
 
 interface WarningsAndErrorsPanelProps {
   warnings: ParseWarning[];

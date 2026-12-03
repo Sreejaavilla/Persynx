@@ -8,7 +8,7 @@ import {
   Table2,
   XCircle,
 } from 'lucide-react';
-import type { PreviewItemRow } from '@persynix/shared';
+import type { PreviewItemRow } from '@/lib/types';
 
 interface ProductPreviewTableProps {
   rows: PreviewItemRow[];
@@ -95,7 +95,6 @@ export function ProductPreviewTable({ rows, filename }: ProductPreviewTableProps
               <th className="px-4 py-3">Size / Spec</th>
               <th className="px-4 py-3">Source Row/Page</th>
               <th className="px-4 py-3">Validation Status</th>
-              <th className="px-4 py-3">ERP Batch / Duplicate</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 bg-white">
@@ -123,7 +122,7 @@ export function ProductPreviewTable({ rows, filename }: ProductPreviewTableProps
                   {row.size || <span className="text-slate-400">—</span>}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 font-mono-code text-slate-500">
-                  {row.source_row ?? row.row_index}
+                  {row.source_ref ?? row.source_row ?? row.row_index}
                 </td>
                 <td className="px-4 py-3">
                   {row.validation_status === 'VALID' && (
@@ -150,16 +149,6 @@ export function ProductPreviewTable({ rows, filename }: ProductPreviewTableProps
                       INVALID
                     </span>
                   )}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                      {row.status}
-                    </span>
-                    <span className="rounded bg-slate-50 px-2 py-0.5 text-[11px] text-slate-500 ring-1 ring-slate-200">
-                      {row.duplicate_result ?? 'UNCHECKED'}
-                    </span>
-                  </div>
                 </td>
               </tr>
             ))}
