@@ -20,7 +20,8 @@ interface GroundTruthItem {
   part_number: string;
   product_name: string;
   manufacturer: string;
-  size: string;
+  size?: string;
+  source_row: number;
 }
 
 function loadGroundTruth(): GroundTruthItem[] {
@@ -49,13 +50,16 @@ function makePdfBuffer(lines: string[]): Promise<Buffer> {
 }
 
 describe('Excel Parser', () => {
-  it('parses normal benchmark_products.xlsx with 25/25 accuracy', async () => {
+  it('parses normal benchmark_products.xlsx (24 canonical products + 4 formatting variations = 28 rows)', async () => {
     const gt = loadGroundTruth();
+    expect(gt).toHaveLength(24);
+    expect(gt.filter((item) => item.size === undefined)).toHaveLength(3);
+
     const res = await parseExcel(path.join(BENCHMARK_DIR, 'benchmark_products.xlsx'));
 
     expect(res.file_type).toBe('excel');
-    expect(res.total_items).toBe(25);
-    expect(res.valid_items).toBe(25);
+    expect(res.total_items).toBe(28);
+    expect(res.valid_items).toBe(28);
     expect(res.invalid_items).toBe(0);
     expect(res.validation_errors).toHaveLength(0);
     expect(res.detected_header_row).toBe(1);
@@ -66,23 +70,40 @@ describe('Excel Parser', () => {
       expect(actual.product_name).toBe(expected.product_name);
       expect(actual.manufacturer).toBe(expected.manufacturer);
       expect(actual.size).toBe(expected.size);
-      expect(actual.source_row).toBe(idx + 2);
+      expect(actual.source_row).toBe(expected.source_row);
       expect(Object.keys(actual).sort()).toEqual(
         ['manufacturer', 'part_number', 'product_name', 'size', 'source_row'].sort()
       );
     });
+
+    expect(res.items.slice(gt.length).map((item) => ({
+      part_number: item.part_number,
+      source_row: item.source_row,
+    }))).toEqual([
+      { part_number: '6205 2RSH', source_row: 26 },
+      { part_number: 'NU205-ECP', source_row: 27 },
+      { part_number: 'dsbc 50 100 ppva n3', source_row: 28 },
+      { part_number: '6ES72141AG400XB0', source_row: 29 },
+    ]);
   });
 
-  it('parses messy benchmark_products_messy.xlsx (merged headers, blank rows, extra cols, whitespace)', async () => {
+  it('parses messy benchmark_products_messy.xlsx (merged headers, row-5 headers, blank rows, extra cols, whitespace)', async () => {
     const gt = loadGroundTruth();
     const res = await parseExcel(path.join(BENCHMARK_DIR, 'benchmark_products_messy.xlsx'));
 
-    expect(res.total_items).toBe(25);
-    expect(res.valid_items).toBe(25);
+    expect(res.total_items).toBe(28);
+    expect(res.valid_items).toBe(28);
     expect(res.invalid_items).toBe(0);
     expect(res.detected_header_row).toBe(5);
-    expect(res.available_columns).toContain('Warehouse Bin');
-    expect(res.available_columns).toContain('Stock Status');
+    expect(res.available_columns).toEqual([
+      'SKU',
+      'Description',
+      'Brand',
+      'Dimensions',
+      'Stock Status',
+      'Warehouse Bin',
+      'Notes',
+    ]);
 
     gt.forEach((expected, idx) => {
       const actual = res.items[idx];
@@ -91,6 +112,13 @@ describe('Excel Parser', () => {
       expect(actual.manufacturer).toBe(expected.manufacturer);
       expect(actual.size).toBe(expected.size);
     });
+
+    expect(res.items.slice(gt.length).map((item) => item.part_number)).toEqual([
+      '6205 2RSH',
+      'NU205-ECP',
+      'dsbc 50 100 ppva n3',
+      '6ES72141AG400XB0',
+    ]);
   });
 
   it('supports .xls (BIFF8) buffers and alternative column names', async () => {
@@ -184,13 +212,13 @@ describe('Excel Parser', () => {
 });
 
 describe('PDF Parser', () => {
-  it('parses benchmark_products.pdf with 25/25 accuracy and numeric source_row', async () => {
+  it('parses benchmark_products.pdf (24 canonical + 4 near-duplicate variants = 28 rows) and numeric source_row', async () => {
     const gt = loadGroundTruth();
     const res = await parsePdf(path.join(BENCHMARK_DIR, 'benchmark_products.pdf'));
 
     expect(res.file_type).toBe('pdf');
-    expect(res.total_items).toBe(25);
-    expect(res.valid_items).toBe(25);
+    expect(res.total_items).toBe(28);
+    expect(res.valid_items).toBe(28);
     expect(res.invalid_items).toBe(0);
 
     gt.forEach((expected) => {

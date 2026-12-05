@@ -44,9 +44,9 @@ describe('File Upload API', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.filename).toBe('benchmark_products.xlsx');
     expect(res.body.file_type).toBe('excel');
-    expect(res.body.total_items).toBe(25);
-    expect(res.body.valid_items).toBe(25);
-    expect(res.body.items).toHaveLength(25);
+    expect(res.body.total_items).toBe(28);
+    expect(res.body.valid_items).toBe(28);
+    expect(res.body.items).toHaveLength(28);
     expect(res.body.mapping_suggestions.part_number.suggested_column).toBe('Part Number');
     expect(res.body.file_id).toBeTruthy();
 
@@ -63,8 +63,8 @@ describe('File Upload API', () => {
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.file_type).toBe('pdf');
-    expect(res.body.total_items).toBe(25);
-    expect(res.body.valid_items).toBe(25);
+    expect(res.body.total_items).toBe(28);
+    expect(res.body.valid_items).toBe(28);
 
     await request(app).delete(`/upload/${res.body.file_id}`);
   });
