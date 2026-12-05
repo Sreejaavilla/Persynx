@@ -1,0 +1,107 @@
+# Person B — Task & Progress Report (Days 1–3)
+
+- **Branch:** `feature/person-b`
+- **Repository:** `C:\Persynix\2\Persynx`
+- **Scope:** Ingestion, Benchmarks, Parsers, Upload API & Ingestion UI
+
+---
+
+## Day 1 — Repository Setup & Shared Contract
+
+### Planned Tasks
+- Initialize repository structure and TypeScript workspace configuration.
+- Define and lock the shared `ParsedItem` contract with Person A.
+- Scaffold backend ingestion/upload service and frontend workspace.
+
+### Actual Work Completed
+- Configured npm workspaces (`@persynx/types`, `@persynx/backend`, `@persynx/frontend`) and shared TypeScript configuration (`tsconfig.base.json`, `.gitignore`, `uploads/.gitkeep`).
+- Implemented the 5-field `ParsedItem` interface and Zod `ParsedItemSchema` in `types/parsed-item.ts` (`part_number`, `product_name`, `manufacturer?`, `size?`, `source_row?`).
+- Scaffolded the Express + Multer upload backend (`backend/src/app.ts`, `config.ts`, `server.ts`, `middleware/upload.ts`, `routes/uploadRoutes.ts`, `parsers/types.ts`, `parsers/validation.ts`) and Next.js + Tailwind CSS frontend (`frontend/src/app/page.tsx`, `/upload`, `/login`, components, and API client).
+
+### Files Created / Modified
+- `package.json`, `tsconfig.base.json`, `.gitignore`, `uploads/.gitkeep`
+- `types/parsed-item.ts`, `types/package.json`, `types/tsconfig.json`
+- `backend/` scaffold and `frontend/` scaffold (initial commits `5518a3a`, `8dd4498`, `4733af0`)
+
+### Tests & Validation Results
+- `@persynx/types` builds cleanly and exports `ParsedItem` + `ParsedItemSchema`.
+- Upload validation, `422 MISSING_REQUIRED_COLUMNS` remap flow, path-traversal protection, magic-byte validation, and size-limit checks covered in `backend/tests/uploadApi.test.ts`.
+
+### Remaining Issues
+- Person A's backend modules (database, migrations, `batch_items` table mapping, auth endpoint, ERP duplicate checking) are not in the repository yet.
+- `/login` renders a form and displays a pending-integration notice rather than authenticating against a live backend.
+
+---
+
+## Day 2 — Benchmark Dataset Preparation
+
+### Planned Tasks
+- Collect 20–30 real industrial SKUs from 2–3 OEMs verified directly from official manufacturer websites/catalogs.
+- Include 3–4 deliberate near-duplicate formatting variations and intentionally empty `Size` cells.
+- Produce `benchmark_products.xlsx`, `benchmark_products_messy.xlsx`, multi-page selectable `benchmark_products.pdf`, `ground_truth.json`, and `benchmark/README.md`.
+
+### Actual Work Completed
+- Replaced the earlier 25-item synthetic benchmark with **24 manufacturer-verified industrial products** (8 **SKF**, 8 **Festo**, 8 **Siemens**), verified directly against SKF Rolling Bearings Catalogue `PUB BU/P1 17000/1 EN` / `skf.com`, Festo USA product pages (`festo.com/us/en/a/...`), and Siemens Industry Mall + Catalogs ST 70 / KT 10.1.
+- Added **4 deliberate near-duplicate formatting variations** (`6205 2RSH`, `NU205-ECP`, `dsbc 50 100 ppva n3`, `6ES72141AG400XB0`) for **28 total data rows** in Excel/PDF, and **3 intentionally empty `Size` cells** (`VUVG-L14-T32U-AT-G18-1P3`, `3RT2015-1BB41`, `3RV2011-1JA10`).
+- Generated all five benchmark files (`benchmark/benchmark_products.xlsx`, `benchmark/benchmark_products_messy.xlsx`, `benchmark/benchmark_products.pdf`, `benchmark/ground_truth.json`, `benchmark/README.md`) while preserving `benchmark/real-world/` and `types/parsed-item.ts` unchanged.
+- Updated outdated `25`-record test expectations in `backend/tests/parsers.test.ts` and `backend/tests/uploadApi.test.ts` to match the 24-canonical / 28-row dataset (commit `43f5028`).
+
+### Files Created / Modified
+- `benchmark/benchmark_products.xlsx`
+- `benchmark/benchmark_products_messy.xlsx`
+- `benchmark/benchmark_products.pdf`
+- `benchmark/ground_truth.json`
+- `benchmark/README.md`
+- `backend/tests/parsers.test.ts`, `backend/tests/uploadApi.test.ts`
+
+### Tests & Validation Results
+- Deterministic validation confirmed:
+  - Clean Excel: 1 sheet (`Products`), row-1 canonical headers, 28 rows, 0 blank rows, 3 empty `Size` cells.
+  - Messy Excel: 1 sheet (`Legacy_Export`), merged banners (`A1:G1`, `A2:G2`, `A4:D4`, `E4:G4`), row-5 headers (`SKU`, `Description`, `Brand`, `Dimensions`), extra columns (`Stock Status`, `Warehouse Bin`, `Notes`), scattered blank/whitespace rows, leading/trailing spaces, 28/28 trimmed parity with clean Excel.
+  - PDF: 2 pages, selectable text, repeated headers, page numbers (`Page 1 of 2`, `Page 2 of 2`), all 28 part numbers present.
+  - `ground_truth.json`: valid JSON array of 24 `ParsedItem` objects (`source_row` `2`–`25`), 24/24 pass `ParsedItemSchema`.
+- Running `npm test` after updating test fixtures yielded **20 passed, 2 failed** (the 2 failures were both on `benchmark_products.pdf`).
+
+### Remaining Issues
+- `parsePdf` failed to extract 5 of 28 rows in `benchmark_products.pdf` (`expected 23 to be 28`) due to space-separated and comma-containing SKUs (`3205 A`, `NU 205 ECP`, `PUN-H-8X1,25-SW`, `6205 2RSH`, `dsbc 50 100 ppva n3`, plus `22210 E` splitting to `22210`). Deferred to Day 4.
+
+---
+
+## Day 3 — Excel Parser Implementation
+
+### Planned Tasks
+- Implement/refine modular Excel parsing (`readSheet`, `detectHeaderRow`, `mapColumns`, `cleanRow`, `parseExcel`).
+- Scan up to 20 rows for header detection, requiring >= 2 recognized fields including `part_number`.
+- Support all agreed Day 3 column aliases and ignore unknown columns.
+- Clean cells while preserving exact part-number formatting (no normalization), track 1-based `source_row`, emit row-numbered skip warnings, and validate all items with Zod.
+- Validate messy Excel first, then clean Excel, against `ground_truth.json`, and expand unit tests.
+
+### Actual Work Completed
+- Refactored `backend/src/parsers/excelParser.ts` to export `readSheet`, `detectHeaderRow`, `mapColumns`, `cleanRow`, and `parseExcel`.
+- Restricted header detection scan to the first 20 rows (`MAX_HEADER_SCAN_ROWS = 20`) and enforced `>= 2` recognized fields including `part_number` (preserving `manualMapping` fallback inside `parseExcel` for custom unmapped headers).
+- Added the missing `Item` exact alias for `product_name` alongside existing aliases (`Part Number`, `Part No`, `SKU`, `Item Code`, `Article Number`, `Product Name`, `Description`, `Name`, `Manufacturer`, `Brand`, `Make`, `Vendor`, `Size`, `Dimensions`, `Spec`, `Rating`).
+- Switched SheetJS extraction in `readSheet` to `raw: true` + `blankrows: true` so numeric cells are converted explicitly to strings by `cleanRow` and 1-based `source_row` numbers remain exact.
+- Added row-numbered skip warnings (`Row X skipped: missing part number.` / `Row X skipped: invalid ParsedItem data (...)`) to `warnings`.
+- Added Day 3 unit tests in `backend/tests/parsers.test.ts` covering missing/row-21+ headers, `Vendor`/`Name`/`Spec`/`Article Number`/`Item`/`Make`/`Rating` aliases, numeric cells, space collapsing, part-number preservation, missing `part_number` warnings, and direct helper checks.
+
+### Files Created / Modified
+- `backend/src/parsers/excelParser.ts`
+- `backend/tests/parsers.test.ts`
+- (Docs updated on `feature/person-b`: `README.md`, `Person_B/README.md`, `Person_B/PROGRESS_REPORT.md`)
+
+### Tests & Validation Results
+- **Messy Excel (`benchmark/benchmark_products_messy.xlsx`):** **24/24** ground-truth records matched (**28** rows parsed, header row `5`, `0` warnings).
+- **Clean Excel (`benchmark/benchmark_products.xlsx`):** **24/24** ground-truth records matched (**28** rows parsed, header row `1`, `0` warnings).
+- **Zod Validation:** **28/28** parsed items from both spreadsheets pass `ParsedItemSchema`.
+- **Build & Typecheck:**
+  - `npm run build:backend` — **passed** (exit `0`).
+  - `npm run typecheck --workspace=backend` — **passed** (exit `0`).
+- **Vitest (`npm test`):** **24 passed, 2 failed** (26 tests total):
+  - **Excel parser tests:** **12/12 passed**.
+  - **Zod validation tests:** **2/2 passed**.
+  - **Upload API tests:** **5/6 passed** (`POST /upload` clean Excel + error/remap tests pass; `POST /upload` benchmark PDF fails `23` vs `28`).
+  - **PDF parser tests:** **5/6 passed** (real-world AutomationDirect PDFs, duplicate/warning, and empty/malformed tests pass; `benchmark_products.pdf` accuracy test fails `23` vs `28`).
+
+### Remaining Issues
+- **PDF parser benchmark failures (2 tests, not Excel failures):** `PDF Parser > parses benchmark_products.pdf...` and `File Upload API > POST /upload parses benchmark PDF` remain at `23/28` valid rows due to `PART_NUMBER_TOKEN_RE` in `backend/src/parsers/pdfParser.ts` not supporting space-separated or comma-containing SKUs. Scheduled for **Day 4**.
+- **Person A integration pending:** `batch_items` table mapping, database persistence, authentication backend, and ERP duplicate checking await Person A.

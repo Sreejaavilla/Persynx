@@ -4,7 +4,13 @@ import PDFDocument from 'pdfkit';
 import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
 import { ParsedItemSchema } from '@persynx/types';
-import { parseExcel } from '../src/parsers/excelParser';
+import {
+  cleanRow,
+  detectHeaderRow,
+  mapColumns,
+  parseExcel,
+  readSheet,
+} from '../src/parsers/excelParser';
 import { parsePdf } from '../src/parsers/pdfParser';
 import {
   EmptyFileError,
@@ -50,6 +56,41 @@ function makePdfBuffer(lines: string[]): Promise<Buffer> {
 }
 
 describe('Excel Parser', () => {
+  it('parses messy benchmark_products_messy.xlsx first (merged headers, row-5 headers, blank rows, extra cols, whitespace)', async () => {
+    const gt = loadGroundTruth();
+    const res = await parseExcel(path.join(BENCHMARK_DIR, 'benchmark_products_messy.xlsx'));
+
+    expect(res.total_items).toBe(28);
+    expect(res.valid_items).toBe(28);
+    expect(res.invalid_items).toBe(0);
+    expect(res.detected_header_row).toBe(5);
+    expect(res.available_columns).toEqual([
+      'SKU',
+      'Description',
+      'Brand',
+      'Dimensions',
+      'Stock Status',
+      'Warehouse Bin',
+      'Notes',
+    ]);
+
+    gt.forEach((expected, idx) => {
+      const actual = res.items[idx];
+      expect(actual.part_number).toBe(expected.part_number);
+      expect(actual.product_name).toBe(expected.product_name);
+      expect(actual.manufacturer).toBe(expected.manufacturer);
+      expect(actual.size).toBe(expected.size);
+      expect(ParsedItemSchema.safeParse(actual).success).toBe(true);
+    });
+
+    expect(res.items.slice(gt.length).map((item) => item.part_number)).toEqual([
+      '6205 2RSH',
+      'NU205-ECP',
+      'dsbc 50 100 ppva n3',
+      '6ES72141AG400XB0',
+    ]);
+  });
+
   it('parses normal benchmark_products.xlsx (24 canonical products + 4 formatting variations = 28 rows)', async () => {
     const gt = loadGroundTruth();
     expect(gt).toHaveLength(24);
@@ -74,6 +115,7 @@ describe('Excel Parser', () => {
       expect(Object.keys(actual).sort()).toEqual(
         ['manufacturer', 'part_number', 'product_name', 'size', 'source_row'].sort()
       );
+      expect(ParsedItemSchema.safeParse(actual).success).toBe(true);
     });
 
     expect(res.items.slice(gt.length).map((item) => ({
@@ -84,40 +126,6 @@ describe('Excel Parser', () => {
       { part_number: 'NU205-ECP', source_row: 27 },
       { part_number: 'dsbc 50 100 ppva n3', source_row: 28 },
       { part_number: '6ES72141AG400XB0', source_row: 29 },
-    ]);
-  });
-
-  it('parses messy benchmark_products_messy.xlsx (merged headers, row-5 headers, blank rows, extra cols, whitespace)', async () => {
-    const gt = loadGroundTruth();
-    const res = await parseExcel(path.join(BENCHMARK_DIR, 'benchmark_products_messy.xlsx'));
-
-    expect(res.total_items).toBe(28);
-    expect(res.valid_items).toBe(28);
-    expect(res.invalid_items).toBe(0);
-    expect(res.detected_header_row).toBe(5);
-    expect(res.available_columns).toEqual([
-      'SKU',
-      'Description',
-      'Brand',
-      'Dimensions',
-      'Stock Status',
-      'Warehouse Bin',
-      'Notes',
-    ]);
-
-    gt.forEach((expected, idx) => {
-      const actual = res.items[idx];
-      expect(actual.part_number).toBe(expected.part_number);
-      expect(actual.product_name).toBe(expected.product_name);
-      expect(actual.manufacturer).toBe(expected.manufacturer);
-      expect(actual.size).toBe(expected.size);
-    });
-
-    expect(res.items.slice(gt.length).map((item) => item.part_number)).toEqual([
-      '6205 2RSH',
-      'NU205-ECP',
-      'dsbc 50 100 ppva n3',
-      '6ES72141AG400XB0',
     ]);
   });
 
@@ -208,6 +216,139 @@ describe('Excel Parser', () => {
 
     const binaryGarbage = Buffer.from([0x00, 0xff, 0x13, 0x7f, 0x00, 0xde, 0xad, 0xbe, 0xef]);
     await expect(parseExcel(binaryGarbage)).rejects.toThrow(MalformedFileError);
+  });
+
+  it('detects headers below banner rows within first 20 rows and throws when header is missing or beyond row 20', async () => {
+    const belowBannerBuf = makeExcelBuffer([
+      ['ACME WAREHOUSE EXPORT'],
+      ['Generated 2026-12-05'],
+      ['', '', '', ''],
+      ['  Article Number ', 'Item', 'Make', 'Rating', 'Price', 'Stock Status', 'Notes'],
+      ['3RT2026-1BB40', 'SIRIUS Power Contactor', 'Siemens', '25A / 11 kW', '199.00', 'In Stock', 'Verified'],
+    ]);
+
+    const res = await parseExcel(belowBannerBuf);
+    expect(res.detected_header_row).toBe(4);
+    expect(res.valid_items).toBe(1);
+    expect(res.items[0]).toEqual({
+      part_number: '3RT2026-1BB40',
+      product_name: 'SIRIUS Power Contactor',
+      manufacturer: 'Siemens',
+      size: '25A / 11 kW',
+      source_row: 5,
+    });
+
+    // Requires >= 2 recognized fields including part_number; single recognized field fails
+    expect(() => detectHeaderRow([['Product Name', 'Notes', 'Price']])).toThrow(
+      MissingColumnsError
+    );
+
+    // Header placed on row 21 (index 20) is outside the 20-row scan window
+    const rowsPast20: unknown[][] = Array.from({ length: 20 }, (_, i) => [
+      `Banner line ${i + 1}`,
+    ]);
+    rowsPast20.push(['Part Number', 'Product Name', 'Manufacturer', 'Size']);
+    rowsPast20.push(['6205-2RSH', 'Ball Bearing', 'SKF', '25x52x15 mm']);
+    expect(() => detectHeaderRow(rowsPast20)).toThrow(MissingColumnsError);
+  });
+
+  it('supports Vendor/Name/Spec aliases, numeric cells, space collapsing, and preserves part-number formatting', async () => {
+    const buf = makeExcelBuffer([
+      ['Part No', 'Name', 'Vendor', 'Spec', 'Price', 'Notes'],
+      [2904600, '  QUINT4   Power   Supply  ', '  Phoenix   Contact ', 24, '250.00', 'Ignore me'],
+      ['  6205 2RSH  ', 'Deep Groove Ball Bearing', 'SKF', '25x52x15 mm', '15.00', ''],
+      ['  dsbc 50 100 ppva n3 ', 'ISO Cylinder', 'Festo', '50x100 mm', '120.00', ''],
+    ]);
+
+    const res = await parseExcel(buf);
+    expect(res.valid_items).toBe(3);
+    expect(res.items).toEqual([
+      {
+        part_number: '2904600',
+        product_name: 'QUINT4 Power Supply',
+        manufacturer: 'Phoenix Contact',
+        size: '24',
+        source_row: 2,
+      },
+      {
+        part_number: '6205 2RSH',
+        product_name: 'Deep Groove Ball Bearing',
+        manufacturer: 'SKF',
+        size: '25x52x15 mm',
+        source_row: 3,
+      },
+      {
+        part_number: 'dsbc 50 100 ppva n3',
+        product_name: 'ISO Cylinder',
+        manufacturer: 'Festo',
+        size: '50x100 mm',
+        source_row: 4,
+      },
+    ]);
+  });
+
+  it('skips rows missing part_number with row-specific warnings while keeping valid sibling rows', async () => {
+    const buf = makeExcelBuffer([
+      ['Part Number', 'Product Name', 'Manufacturer', 'Size'],
+      ['6205-2RSH', 'Deep Groove Ball Bearing', 'SKF', '25x52x15 mm'],
+      ['', 'Orphan Description Row', 'Siemens', '100 mm'],
+      ['6EP1334-2BA20', '', 'Siemens', '70x125x120 mm'],
+    ]);
+
+    const res = await parseExcel(buf);
+    expect(res.total_items).toBe(3);
+    expect(res.valid_items).toBe(1);
+    expect(res.invalid_items).toBe(2);
+    expect(res.items).toEqual([
+      {
+        part_number: '6205-2RSH',
+        product_name: 'Deep Groove Ball Bearing',
+        manufacturer: 'SKF',
+        size: '25x52x15 mm',
+        source_row: 2,
+      },
+    ]);
+    expect(res.warnings.some((w) => w.message.includes('Row 3 skipped: missing part number.'))).toBe(
+      true
+    );
+    expect(
+      res.warnings.some((w) => w.message.includes('Row 4 skipped: invalid ParsedItem data'))
+    ).toBe(true);
+  });
+
+  it('exposes working readSheet, mapColumns, and cleanRow helpers', () => {
+    const buf = makeExcelBuffer([
+      ['SKU', 'Item', 'Vendor', 'Rating', 'Price'],
+      [12345, '  Relay   Module ', '', '  ', 99],
+    ]);
+
+    const sheet = readSheet(buf);
+    expect(sheet.aoa).toHaveLength(2);
+
+    const header = detectHeaderRow(sheet.aoa, sheet.merges);
+    expect(header.headerRowIndex).toBe(0);
+
+    const mapped = mapColumns(header.availableColumns);
+    expect(mapped.mapping).toEqual({
+      part_number: 'SKU',
+      product_name: 'Item',
+      manufacturer: 'Vendor',
+      size: 'Rating',
+    });
+
+    const cleaned = cleanRow(
+      sheet.aoa[1],
+      { partColIdx: 0, nameColIdx: 1, mfgColIdx: 2, sizeColIdx: 3 },
+      2
+    );
+    expect(cleaned).toEqual({
+      part_number: '12345',
+      product_name: 'Relay Module',
+      manufacturer: undefined,
+      size: undefined,
+      source_row: 2,
+    });
+    expect(cleanRow(['', '   ', null], { partColIdx: 0, nameColIdx: 1 }, 3)).toBeNull();
   });
 });
 
