@@ -9,17 +9,16 @@ Persynx is an application for importing industrial product catalogs and Bills of
 ### Implemented (Person B — Ingestion, Parsing & Upload UI)
 - **Shared `ParsedItem` contract** ([types/parsed-item.ts](types/parsed-item.ts)): Five-field TypeScript interface and Zod schema (`part_number`, `product_name`, `manufacturer?`, `size?`, `source_row?`) shared across workspaces (`@persynx/types`).
 - **Excel parser** ([backend/src/parsers/excelParser.ts](backend/src/parsers/excelParser.ts)): Modular `.xlsx`/`.xls` ingestion (`readSheet`, `detectHeaderRow`, `mapColumns`, `cleanRow`, `parseExcel`) with 20-row header scanning, alias matching, messy-layout handling, row cleaning, 1-based `source_row` tracking, row-level skip warnings, and manual remapping support.
-- **Baseline PDF parser** ([backend/src/parsers/pdfParser.ts](backend/src/parsers/pdfParser.ts)): Text-layer PDF extraction via `pdf-parse` for tabular rows, key-value blocks, and catalog cards, with confidence/missing-field warnings (see [Known PDF Limitations](#pdf-extraction-approach--known-limitations)).
+- **PDF parser** ([backend/src/parsers/pdfParser.ts](backend/src/parsers/pdfParser.ts)): Heuristic text-layer PDF extraction via `pdf-parse` (with no LLM fallback) for tabular rows, key-value blocks, multi-line catalog cards, wrapped continuation lines, and space/comma-containing part numbers, emitting warnings when extraction is uncertain (see [Known PDF Limitations](#pdf-extraction-approach--known-limitations)).
 - **File upload API** ([backend/src/routes/uploadRoutes.ts](backend/src/routes/uploadRoutes.ts), [backend/src/middleware/upload.ts](backend/src/middleware/upload.ts)): Express + Multer endpoints for uploading, magic-byte validating, remapping (`422` recovery), and deleting temporary files in `uploads/`.
 - **Frontend UI** ([frontend/](frontend/)): Next.js + Tailwind CSS workspace at `/upload` (rendered at `/`) with drag-and-drop selection, upload progress, manual Excel column-mapping dropdowns, warnings/errors panel, product preview table, and a `/login` UI shell ready for backend auth integration.
-- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, along with 2 real-world AutomationDirect PDF samples and 26 Vitest tests.
+- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, along with 2 real-world AutomationDirect PDF samples and 28 Vitest tests.
 
 ### Planned / Pending Integration (Person A — Persistence, Auth & Deduplication)
 Person A owns the database, migrations, authentication backend, ERP product catalog records, batch persistence, and duplicate normalization/checking. Those modules are not yet in this repository.
 
 - **Authentication (`/login`)**: Renders the operator sign-in form and explicitly reports that backend authentication integration (`NEXT_PUBLIC_AUTH_API_URL`) is pending; it does not fake login or issue mock tokens.
 - **Batch persistence (`batch_items`) & duplicate checking**: `POST /upload` parses and validates items locally without writing to a database or fabricating ERP duplicate-check results. Part-number normalization (`6205 2RSH` vs `6205-2RSH`) is intentionally deferred to Person A's duplicate checker.
-- **PDF parser refinements**: Handling space-separated and comma-containing part numbers in PDF text extraction (see benchmark status below).
 
 ---
 
@@ -155,8 +154,8 @@ The Excel ingestion pipeline in [backend/src/parsers/excelParser.ts](backend/src
 
 ## PDF Extraction Approach & Known Limitations
 
-- `parsePdf` extracts text per page using `pdf-parse`, skips headers/footers/URLs, and looks for key-value blocks, multi-line catalog cards (`<PART_NUMBER> [$PRICE]` followed by title and spec lines), or tabular rows. It leaves missing fields `undefined` rather than guessing and emits warnings when heuristics are uncertain.
-- **Benchmark PDF limitation (known failure)**: On `benchmark/benchmark_products.pdf`, `parsePdf` currently extracts **23/28** valid records (`5` rows fail with `PDF_MISSING_PART_NUMBER`) because `PART_NUMBER_TOKEN_RE` only matches single whitespace-delimited tokens without commas—failing on space-separated SKUs (`3205 A`, `NU 205 ECP`, `6205 2RSH`, `dsbc 50 100 ppva n3`), splitting `22210 E` into `22210`, and rejecting comma-containing SKUs (`PUN-H-8X1,25-SW`).
+- `parsePdf` extracts text per page using `pdf-parse` with deterministic rules and heuristics (**no LLM fallback is implemented**). It cleans repeated running headers/footers on pages 2+, page numbers, URLs, and blank lines, splits tabular rows on tabs, pipes, or 2+ spaces, preserves space-separated and comma-containing SKUs without normalizing them, handles 3-column rows with empty `Size`, merges wrapped continuation lines, and leaves missing fields `undefined` rather than guessing.
+- **Scope of 100% PDF accuracy**: The **28/28 (100%)** PDF accuracy result applies to our generated benchmark catalog (`benchmark/benchmark_products.pdf`) only. The two real-world AutomationDirect PDFs in `benchmark/real-world/` were tested for parsing, target product extraction, and ensuring no fields were fabricated (e.g., prices not treated as names and unstated manufacturers left `undefined`), and were **not** independently verified for 100% accuracy across every line.
 - **No OCR**: Scanned or image-only PDFs have no text layer and fail with `EMPTY_FILE`.
 - **Complex datasheet layouts**: Pinout tables, diagram callouts, and numeric matrices can produce partial rows or miss items embedded in graphics (see [docs/real-world-pdf-testing.md](docs/real-world-pdf-testing.md)).
 - **Unknown manufacturers**: If an OEM name is not in the parser's built-in list, `manufacturer` remains `undefined`.
@@ -173,7 +172,7 @@ The [benchmark/](benchmark/) dataset contains **24 manufacturer-verified industr
 |---|---|---|---|---|---|
 | `benchmark/benchmark_products_messy.xlsx` | **24/24** | **28/28** | Row `5` | **28/28** pass `ParsedItemSchema` | Merged banners, alt headers (`SKU`, `Description`, `Brand`, `Dimensions`), extra cols, blank rows, trimmed whitespace |
 | `benchmark/benchmark_products.xlsx` | **24/24** | **28/28** | Row `1` | **28/28** pass `ParsedItemSchema` | Exact `source_row` `2`–`25` + 4 formatting variations on `26`–`29`; 3 empty `Size` cells -> `undefined` |
-| `benchmark/benchmark_products.pdf` | Partial | **23/28** valid | N/A | 23 valid, 5 `INVALID` | Known PDF tokenizer limitation on space-separated and comma-containing SKUs |
+| `benchmark/benchmark_products.pdf` | **24/24** | **28/28 (100%)** | N/A | **28/28** pass `ParsedItemSchema` | Generated benchmark PDF only (`source_row` pages `1`–`2`, 3 empty `Size` -> `undefined`, 4 formatting variants intact) |
 
 ### Running Tests & Type Checks
 
@@ -189,8 +188,8 @@ npm run typecheck --workspace=frontend
 npm run measure:accuracy
 ```
 
-**Latest `npm test` status (`24 passed | 2 failed` out of 26 tests):**
+**Latest `npm test` status (`28 passed, 0 failed` across 28 tests):**
 - **Excel Parser (`backend/tests/parsers.test.ts`)**: **12/12 passed** (messy & clean benchmarks, `.xls` BIFF8, blank rows, empty optional fields, duplicate warnings, empty/malformed files, missing/row-21+ headers, alternate aliases, numeric cells, space collapsing, part-number preservation, missing `part_number` warnings, and `readSheet`/`detectHeaderRow`/`mapColumns`/`cleanRow` helpers).
+- **PDF Parser (`backend/tests/parsers.test.ts`)**: **8/8 passed** (generated benchmark PDF `28/28` with page numbers & Zod validation, both real-world AutomationDirect PDFs tested for parsing and no fabricated fields, pipe/multi-space splitting, 3-column rows, space/comma SKUs, wrapped continuation merging, page/line invalid-row warnings, and empty/malformed PDFs).
 - **Zod Validation (`backend/tests/parsers.test.ts`)**: **2/2 passed**.
-- **File Upload API (`backend/tests/uploadApi.test.ts`)**: **5/6 passed** (`POST /upload` on clean Excel, path traversal sanitization, `422` remap flow, format/magic-byte rejection, size limits pass; `POST /upload` on `benchmark_products.pdf` fails `23` vs `28` due to the PDF limitation above).
-- **PDF Parser (`backend/tests/parsers.test.ts`)**: **5/6 passed** (real-world AutomationDirect PDFs, duplicate/warning tests, empty/malformed PDFs pass; `benchmark_products.pdf` accuracy test fails `23` vs `28` due to the PDF limitation above).
+- **File Upload API (`backend/tests/uploadApi.test.ts`)**: **6/6 passed** (`POST /upload` on clean Excel and benchmark PDF `28/28`, path traversal sanitization, `422` remap flow, format/magic-byte rejection, and file-size limits).
