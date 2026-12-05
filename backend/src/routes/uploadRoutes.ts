@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextFunction, Request, Response, Router } from 'express';
 import multer from 'multer';
+import { authenticate } from '../middleware/auth.js';
 import {
   createUploadMiddleware,
   deleteRegisteredUpload,
@@ -55,8 +56,22 @@ function parseManualMappingInput(raw: unknown): ManualColumnMapping | undefined 
   return result.data;
 }
 
+function requireUserId(req: Request, res: Response): string | undefined {
+  if (req.userId) {
+    return req.userId;
+  }
+
+  res.status(401).json({
+    success: false,
+    code: 'UNAUTHORIZED',
+    message: 'A valid access token is required.',
+  });
+  return undefined;
+}
+
 export function createUploadRouter(options?: UploadRouterOptions): Router {
   const router = Router();
+  router.use(authenticate);
   const upload = createUploadMiddleware(options);
   const singleUpload = upload.single('file');
 
@@ -102,6 +117,9 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
   };
 
   router.post('/upload', handleMulter, async (req: Request, res: Response) => {
+    const ownerId = requireUserId(req, res);
+    if (!ownerId) return;
+
     const uploadedFile = req.file;
     if (!uploadedFile) {
       res.status(400).json({
@@ -157,6 +175,7 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         if (err instanceof MissingColumnsError) {
           registerUpload({
             fileId,
+            ownerId,
             storedPath: uploadedFile.path,
             storedFilename: uploadedFile.filename,
             originalFilename: cleanFilename,
@@ -184,6 +203,7 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
 
       registerUpload({
         fileId,
+        ownerId,
         storedPath: uploadedFile.path,
         storedFilename: uploadedFile.filename,
         originalFilename: cleanFilename,
@@ -232,8 +252,11 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
   });
 
   router.post('/upload/:fileId/remap', async (req: Request, res: Response) => {
+    const ownerId = requireUserId(req, res);
+    if (!ownerId) return;
+
     const fileId = String(req.params.fileId || '');
-    const record = getRegisteredUpload(fileId);
+    const record = getRegisteredUpload(fileId, ownerId);
     if (!record) {
       res.status(404).json({
         success: false,
@@ -316,8 +339,11 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
   });
 
   router.delete('/upload/:fileId', (req: Request, res: Response) => {
+    const ownerId = requireUserId(req, res);
+    if (!ownerId) return;
+
     const fileId = String(req.params.fileId || '');
-    const deleted = deleteRegisteredUpload(fileId);
+    const deleted = deleteRegisteredUpload(fileId, ownerId);
     res.status(200).json({
       success: true,
       cleared: deleted,

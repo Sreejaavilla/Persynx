@@ -8,6 +8,7 @@ export type SupportedFileExtension = '.xlsx' | '.xls' | '.pdf';
 
 export interface StoredUploadRecord {
   fileId: string;
+  ownerId: string;
   storedPath: string;
   storedFilename: string;
   originalFilename: string;
@@ -138,13 +139,14 @@ export function registerUpload(record: StoredUploadRecord): void {
   uploadRegistry.set(record.fileId, record);
 }
 
-export function getRegisteredUpload(fileId: string): StoredUploadRecord | undefined {
-  return uploadRegistry.get(fileId);
+export function getRegisteredUpload(fileId: string, ownerId: string): StoredUploadRecord | undefined {
+  const record = uploadRegistry.get(fileId);
+  return record?.ownerId === ownerId ? record : undefined;
 }
 
-export function deleteRegisteredUpload(fileId: string): boolean {
+export function deleteRegisteredUpload(fileId: string, ownerId: string): boolean {
   const record = uploadRegistry.get(fileId);
-  if (!record) return false;
+  if (!record || record.ownerId !== ownerId) return false;
   removeFileQuietly(record.storedPath);
   uploadRegistry.delete(fileId);
   return true;

@@ -45,16 +45,19 @@ model User {
 }
 
 model Batch {
-  id          String      @id @default(uuid()) @db.Uuid
-  filename    String
-  status      BatchStatus @default(UPLOADED)
-  createdById String      @map("created_by_id") @db.Uuid
-  createdAt   DateTime    @default(now()) @map("created_at")
+  id             String      @id @default(uuid()) @db.Uuid
+  filename       String
+  status         BatchStatus @default(UPLOADED)
+  createdById    String      @map("created_by_id") @db.Uuid
+  idempotencyKey String?     @map("idempotency_key") @db.Uuid
+  requestHash    String?     @map("request_hash")
+  createdAt      DateTime    @default(now()) @map("created_at")
 
   createdBy User        @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
   items     BatchItem[]
 
   @@index([createdById])
+  @@unique([createdById, idempotencyKey])
   @@index([status])
   @@index([createdAt])
   @@map("batches")

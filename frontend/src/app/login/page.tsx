@@ -1,29 +1,42 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Clock, Cpu, Info, KeyRound } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import {
+  AlertCircle,
+  ArrowRight,
+  Cpu,
+  KeyRound,
+  LoaderCircle,
+} from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
-
-const AUTH_API_URL = process.env.NEXT_PUBLIC_AUTH_API_URL?.replace(/\/+$/, '') || '';
+import { useAuth } from '@/components/AuthProvider';
 
 export default function LoginPage() {
+  const router = useRouter();
+  const { isAuthenticated, isLoading, login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = (e: FormEvent) => {
+  useEffect(() => {
+    if (isAuthenticated) router.replace('/upload');
+  }, [isAuthenticated, router]);
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!AUTH_API_URL) {
-      setNotice(
-        'Authentication backend integration is pending. Person A has not yet provided or deployed the authentication API endpoint.'
+    setErrorMessage(null);
+    try {
+      await login(email, password);
+      router.replace('/upload');
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Unable to sign in. Please try again.'
       );
-      return;
     }
-
-    setNotice(
-      `Configured auth target (${AUTH_API_URL}) is ready for Person A's finalized auth contract.`
-    );
   };
 
   return (
@@ -42,19 +55,18 @@ export default function LoginPage() {
                 Persynx Operator Portal
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                Sign in once Person A&apos;s authentication service is integrated to
-                persist batches and run ERP duplicate checks.
+                Sign in to access the protected product document parser and upload
+                workspace.
               </p>
             </div>
 
             <div className="mt-8 rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-amber-300">
-                <Clock className="h-4 w-4 shrink-0" />
-                <span>Integration Status: Pending Person A</span>
+              <div className="flex items-center gap-2 font-semibold text-sky-300">
+                <KeyRound className="h-4 w-4 shrink-0" />
+                <span>Secure Operator Sign-In</span>
               </div>
               <p className="mt-1.5 leading-relaxed text-slate-400">
-                Authentication, database persistence, and duplicate-checking APIs are
-                owned by Person A and are not yet connected.
+                Your session remains active only while this application is open.
               </p>
             </div>
           </div>
@@ -66,17 +78,17 @@ export default function LoginPage() {
                 Operator Sign In
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Frontend login form prepared for Person A&apos;s authentication contract.
+                Use your operator account credentials to continue.
               </p>
             </div>
 
-            {notice && (
-              <div className="mb-5 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <div>
-                  <p className="font-semibold">Backend Integration Pending</p>
-                  <p className="mt-0.5 text-amber-900">{notice}</p>
-                </div>
+            {errorMessage && (
+              <div
+                role="alert"
+                className="mb-5 flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-950"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <p>{errorMessage}</p>
               </div>
             )}
 
@@ -86,12 +98,13 @@ export default function LoginPage() {
                   htmlFor="email"
                   className="mb-1.5 block text-xs font-semibold text-slate-700"
                 >
-                  Work Email or Username
+                  Work Email
                 </label>
                 <input
                   id="email"
-                  type="text"
+                  type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="operator@persynx.io"
@@ -110,6 +123,7 @@ export default function LoginPage() {
                   id="password"
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
@@ -119,10 +133,15 @@ export default function LoginPage() {
 
               <button
                 type="submit"
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800"
+                disabled={isLoading}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-wait disabled:opacity-70"
               >
-                <KeyRound className="h-4 w-4 text-sky-400" />
-                Sign In (Pending Backend Integration)
+                {isLoading ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin text-sky-400" />
+                ) : (
+                  <KeyRound className="h-4 w-4 text-sky-400" />
+                )}
+                {isLoading ? 'Signing In...' : 'Sign In'}
               </button>
             </form>
 
