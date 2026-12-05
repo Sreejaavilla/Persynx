@@ -83,25 +83,30 @@
 - Switched SheetJS extraction in `readSheet` to `raw: true` + `blankrows: true` so numeric cells are converted explicitly to strings by `cleanRow` and 1-based `source_row` numbers remain exact.
 - Added row-numbered skip warnings (`Row X skipped: missing part number.` / `Row X skipped: invalid ParsedItem data (...)`) to `warnings`.
 - Added Day 3 unit tests in `backend/tests/parsers.test.ts` covering missing/row-21+ headers, `Vendor`/`Name`/`Spec`/`Article Number`/`Item`/`Make`/`Rating` aliases, numeric cells, space collapsing, part-number preservation, missing `part_number` warnings, and direct helper checks.
+- Updated `backend/src/scripts/measureAccuracy.ts` so missing optional fields (`manufacturer`, `size`) treat `undefined`, `null`, and `""` equivalently without relaxing required-field (`part_number`, `product_name`) checks.
 
 ### Files Created / Modified
 - `backend/src/parsers/excelParser.ts`
+- `backend/src/scripts/measureAccuracy.ts`
 - `backend/tests/parsers.test.ts`
-- (Docs updated on `feature/person-b`: `README.md`, `Person_B/README.md`, `Person_B/PROGRESS_REPORT.md`)
+- `Person_B/README.md`, `Person_B/PROGRESS_REPORT.md` (plus root `README.md` in `9ea5dc1`)
 
 ### Tests & Validation Results
-- **Messy Excel (`benchmark/benchmark_products_messy.xlsx`):** **24/24** ground-truth records matched (**28** rows parsed, header row `5`, `0` warnings).
-- **Clean Excel (`benchmark/benchmark_products.xlsx`):** **24/24** ground-truth records matched (**28** rows parsed, header row `1`, `0` warnings).
+- **Accuracy script (`npm run measure:accuracy`):**
+  - **Clean Excel (`benchmark/benchmark_products.xlsx`):** `28/24` extracted (includes 4 formatting variants), `24/24 (100.0%)` exact on part number, product name, manufacturer, size, and full record.
+  - **Messy Excel (`benchmark/benchmark_products_messy.xlsx`):** `28/24` extracted (includes 4 formatting variants), `24/24 (100.0%)` exact on part number, product name, manufacturer, size, and full record.
+  - **PDF (`benchmark/benchmark_products.pdf`):** `23/24` valid extracted, `20/24 (83.3%)` exact on part number, product name, manufacturer, size, and full record.
 - **Zod Validation:** **28/28** parsed items from both spreadsheets pass `ParsedItemSchema`.
 - **Build & Typecheck:**
   - `npm run build:backend` — **passed** (exit `0`).
   - `npm run typecheck --workspace=backend` — **passed** (exit `0`).
 - **Vitest (`npm test`):** **24 passed, 2 failed** (26 tests total):
-  - **Excel parser tests:** **12/12 passed**.
-  - **Zod validation tests:** **2/2 passed**.
-  - **Upload API tests:** **5/6 passed** (`POST /upload` clean Excel + error/remap tests pass; `POST /upload` benchmark PDF fails `23` vs `28`).
-  - **PDF parser tests:** **5/6 passed** (real-world AutomationDirect PDFs, duplicate/warning, and empty/malformed tests pass; `benchmark_products.pdf` accuracy test fails `23` vs `28`).
+  - **Excel parser tests (`backend/tests/parsers.test.ts`):** **12/12 passed**.
+  - **Zod validation tests (`backend/tests/parsers.test.ts`):** **2/2 passed**.
+  - **Upload API tests (`backend/tests/uploadApi.test.ts`):** **5/6 passed** (`POST /upload` clean Excel and validation/remap/error tests pass; `File Upload API > POST /upload parses benchmark PDF` fails with `expected 23 to be 28` at line 67).
+  - **PDF parser tests (`backend/tests/parsers.test.ts`):** **5/6 passed** (real-world AutomationDirect PDFs, duplicate/warning, and empty/malformed tests pass; `PDF Parser > parses benchmark_products.pdf (24 canonical + 4 near-duplicate variants = 28 rows) and numeric source_row` fails with `expected 23 to be 28` at line 362).
 
 ### Remaining Issues
-- **PDF parser benchmark failures (2 tests, not Excel failures):** `PDF Parser > parses benchmark_products.pdf...` and `File Upload API > POST /upload parses benchmark PDF` remain at `23/28` valid rows due to `PART_NUMBER_TOKEN_RE` in `backend/src/parsers/pdfParser.ts` not supporting space-separated or comma-containing SKUs. Scheduled for **Day 4**.
+- **PDF parser benchmark failures (2 tests — belong to PDF parsing, not Excel parsing):** Both failing tests fail with `expected 23 to be 28` because `PART_NUMBER_TOKEN_RE` in `backend/src/parsers/pdfParser.ts` does not match space-separated or comma-containing SKUs (`3205 A`, `NU 205 ECP`, `PUN-H-8X1,25-SW`, `6205 2RSH`, `dsbc 50 100 ppva n3`, plus `22210 E` splitting into `22210`). Scheduled for **Day 4**.
+- **GitHub PR status:** Previous PR `#1` (`feature/person-b` -> `main`) and PR `#2` (`integration/week-1-complete` -> `main`) were merged/closed on 2026-12-03. No open PR currently exists for the post-merge Day 2–3 commits on `feature/person-b`, and `origin/main` has moved ahead with Person A's merged backend (`backend/prisma/`, `docker-compose.yml`, etc.), so `feature/person-b` must be reconciled with `main` before opening a new PR.
 - **Person A integration pending:** `batch_items` table mapping, database persistence, authentication backend, and ERP duplicate checking await Person A.

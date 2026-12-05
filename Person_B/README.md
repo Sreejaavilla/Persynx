@@ -100,9 +100,9 @@ Refactored and verified the Excel ingestion pipeline:
 - **Column mapping & aliases (`mapColumns`):** Supports `Part Number`, `Part No`, `SKU`, `Item Code`, `Article Number`, `Product Name`, `Description`, `Item`, `Name`, `Manufacturer`, `Brand`, `Make`, `Vendor`, `Size`, `Dimensions`, `Spec`, `Rating` (plus extended aliases), ignores unknown columns (`Stock Status`, `Warehouse Bin`, `Notes`, `Price`), and throws `MissingColumnsError` when required columns are missing.
 - **Row cleaning & `source_row` (`cleanRow`):** Trims outer whitespace, collapses repeated internal spaces, converts numeric cells to strings, skips completely blank rows, maps empty optional fields to `undefined`, preserves exact 1-based `source_row`, and **does not normalize part numbers**.
 - **Zod validation & warnings:** Validates every record with `ParsedItemSchema` (`types/parsed-item.ts`) and emits row-numbered skip warnings (`Row X skipped: missing part number.` / `Row X skipped: invalid ParsedItem data (...)`).
-- **Benchmark results:**
-  - **Messy Excel (`benchmark_products_messy.xlsx`):** **24/24** ground-truth records matched (**28** rows parsed, header row `5`, `0` warnings).
-  - **Clean Excel (`benchmark_products.xlsx`):** **24/24** ground-truth records matched (**28** rows parsed, header row `1`, `0` warnings).
+- **Benchmark results & accuracy (`npm run measure:accuracy`):**
+  - **Messy Excel (`benchmark_products_messy.xlsx`):** **24/24** ground-truth records matched (**100.0%** across part number, product name, manufacturer, and size; **28** rows parsed, header row `5`, `0` warnings).
+  - **Clean Excel (`benchmark_products.xlsx`):** **24/24** ground-truth records matched (**100.0%** across all fields; **28** rows parsed, header row `1`, `0` warnings).
   - **Zod validation:** **28/28** parsed items pass `ParsedItemSchema` on both spreadsheets.
 
 ---
@@ -116,5 +116,5 @@ Refactored and verified the Excel ingestion pipeline:
 | Excel Parser (`excelParser.ts`) | **Completed** | 12/12 Excel tests pass; 24/24 ground-truth & 28/28 row accuracy on clean & messy Excel |
 | Upload API & Magic-Byte Validation (`uploadRoutes.ts`) | **Implemented (local)** | Local parsing, `422` manual remap, and file cleanup work; persistence/auth pending Person A |
 | Frontend Workspace (`frontend/`) | **Implemented (UI)** | `/upload` workspace functional locally; `/login` awaits Person A's `NEXT_PUBLIC_AUTH_API_URL` |
-| PDF Parser (`pdfParser.ts`) | **Partially working** | Passes real-world AutomationDirect tests, but **fails 2 benchmark PDF tests** (`23/28` valid rows; space-separated & comma-containing SKUs rejected by `PART_NUMBER_TOKEN_RE`). **Planned for Day 4.** |
+| PDF Parser (`pdfParser.ts`) | **Partially working** | `5/6` PDF parser tests pass (real-world AutomationDirect PDFs pass), while **2 benchmark PDF tests fail** (`expected 23 to be 28` in `backend/tests/parsers.test.ts` — `PDF Parser > parses benchmark_products.pdf (24 canonical + 4 near-duplicate variants = 28 rows) and numeric source_row`, and `backend/tests/uploadApi.test.ts` — `File Upload API > POST /upload parses benchmark PDF`). These belong to PDF parsing (`PART_NUMBER_TOKEN_RE` rejecting space-separated and comma-containing SKUs), **not** Excel parsing. **Scheduled for Day 4.** |
 | Auth Backend, DB Persistence (`batch_items`), ERP Duplicate Checking | **Pending Person A** | Not in repository; no mock auth or fabricated duplicate checks |
