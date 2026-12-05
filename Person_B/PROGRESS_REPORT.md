@@ -1,4 +1,4 @@
-# Person B — Task & Progress Report (Days 1–3)
+# Person B — Task & Progress Report (Days 1–4)
 
 - **Branch:** `feature/person-b`
 - **Repository:** `C:\Persynix\2\Persynx`
@@ -110,3 +110,46 @@
 - **PDF parser benchmark failures (2 tests — belong to PDF parsing, not Excel parsing):** Both failing tests fail with `expected 23 to be 28` because `PART_NUMBER_TOKEN_RE` in `backend/src/parsers/pdfParser.ts` does not match space-separated or comma-containing SKUs (`3205 A`, `NU 205 ECP`, `PUN-H-8X1,25-SW`, `6205 2RSH`, `dsbc 50 100 ppva n3`, plus `22210 E` splitting into `22210`). Scheduled for **Day 4**.
 - **GitHub PR status:** Previous PR `#1` (`feature/person-b` -> `main`) and PR `#2` (`integration/week-1-complete` -> `main`) were merged/closed on 2026-12-03. No open PR currently exists for the post-merge Day 2–3 commits on `feature/person-b`, and `origin/main` has moved ahead with Person A's merged backend (`backend/prisma/`, `docker-compose.yml`, etc.), so `feature/person-b` must be reconciled with `main` before opening a new PR.
 - **Person A integration pending:** `batch_items` table mapping, database persistence, authentication backend, and ERP duplicate checking await Person A.
+
+
+---
+
+## Day 4 — PDF Parser Implementation
+
+### Planned Tasks
+- Inspect raw page-by-page extracted PDF text from `benchmark/benchmark_products.pdf`.
+- Clean repeated headers/footers, page numbers, URLs, and blank lines while preserving page and line numbers.
+- Support `\t`, `|`, and `2+ spaces` column splitting, 3-column rows with empty `Size`, wrapped continuation lines, and space/comma-containing part numbers (`3205 A`, `NU 205 ECP`, `6205 2RSH`, `dsbc 50 100 ppva n3`, `22210 E`, `PUN-H-8X1,25-SW`) without normalization.
+- Validate all items with `ParsedItemSchema`, emit page/line warnings on invalid rows, handle empty/scanned/corrupt PDFs clearly, and pass both `benchmark_products.pdf` and real-world AutomationDirect PDFs.
+
+### Actual Work Completed
+- Updated `backend/src/parsers/pdfParser.ts`:
+  - Added `extractPdfPages()` (public `PDFParse.getText()` per-page extraction) and `cleanPdfLines()` (strips repeated edge headers/footers on pages 2+, page numbers like `Page X of Y` and `X / Y`, URLs, and blank lines while preserving page 1 titles and exact 1-based page/line indices).
+  - Updated `SINGLE_TOKEN_PART_RE` and `isLikelyPartNumber()` to support internal commas (`PUN-H-8X1,25-SW`) and compact space-separated SKUs in delimited columns (`MULTI_TOKEN_PART_RE`).
+  - Added `extractSingleSpaceLeadingPart()` so single-space PDF text lines also keep space-separated SKUs (`3205 A`, `NU 205 ECP`, `6205 2RSH`, `22210 E`, `dsbc 50 100 ppva n3`) intact verbatim without normalization.
+  - Enhanced 3-column delimited handling when `Size` is empty and `tryMergeContinuationLine()` for wrapped specification/size or tabular product-name continuation lines (without corrupting multi-line catalog cards like `P2-RS`).
+  - Added `PDF_MISSING_PART_NUMBER` / `PDF_INVALID_RECORD` warnings referencing `page X, line Y`.
+- Added Day 4 unit and benchmark assertions in `backend/tests/parsers.test.ts` covering PDF text cleaning, pipe/multi-space splitting, 3-column rows, space/comma SKUs, wrapped continuation merging, page/line invalid-row warnings, and page-1/page-2 `source_row` + Zod checks on `benchmark_products.pdf`.
+
+### Files Created / Modified
+- `backend/src/parsers/pdfParser.ts`
+- `backend/tests/parsers.test.ts`
+- `Person_B/README.md`, `Person_B/PROGRESS_REPORT.md`
+
+### Tests & Validation Results
+- **Accuracy script (`npm run measure:accuracy`):**
+  - **Clean Excel (`benchmark/benchmark_products.xlsx`):** `28/24` extracted, **24/24 (100.0%)** exact across all fields.
+  - **Messy Excel (`benchmark/benchmark_products_messy.xlsx`):** `28/24` extracted, **24/24 (100.0%)** exact across all fields.
+  - **PDF (`benchmark/benchmark_products.pdf`):** `28/24` extracted, **24/24 (100.0%)** exact across all fields.
+- **AutomationDirect Real-World PDFs:**
+  - `automationdirect_click_analog_io.pdf`: **65** valid items extracted (`0` invalid); `C0-04AD-1`, `TW-SD-MSL-2`, `SE-ANT250` verified, standards/prices filtered.
+  - `automationdirect_p2_io.pdf`: **7** valid items extracted (`0` invalid); `P2-RS` -> `Remote Slave Module` on page 1 verified.
+- **Build & Typecheck:**
+  - `npm run build:backend` — **passed** (exit `0`).
+  - `npm run typecheck --workspace=backend` — **passed** (exit `0`).
+- **Vitest (`npm test`):** **28 passed | 0 failed** across both test files (`tests/parsers.test.ts`: **22/22 passed**, `tests/uploadApi.test.ts`: **6/6 passed**).
+
+### Remaining Issues
+- **Scanned / image-only PDFs:** No OCR is performed; PDFs without an embedded text layer throw `EmptyFileError` clearly rather than guessing.
+- **Complex datasheet tables:** Multi-column numeric pinout/compatibility tables in real-world datasheets can still produce partial/uncertain rows (flagged with `PDF_LOW_CONFIDENCE_MANUFACTURER` / `PDF_UNCERTAIN_RECORD`).
+- **Person A integration & GitHub PR:** Database persistence (`batch_items`), authentication backend, ERP duplicate checking, and reconciling `feature/person-b` with `origin/main` before opening a new PR remain pending.

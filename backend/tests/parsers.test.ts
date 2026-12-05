@@ -370,6 +370,20 @@ describe('PDF Parser', () => {
       expect(match?.size).toBe(expected.size);
       expect(typeof match?.source_row).toBe('number');
     });
+
+    res.items.forEach((item) => {
+      expect(ParsedItemSchema.safeParse(item).success).toBe(true);
+    });
+
+    // Verify exact PDF page numbers (19 rows on page 1, 9 rows on page 2) and verbatim near-duplicates
+    expect(res.items.slice(0, 19).every((item) => item.source_row === 1)).toBe(true);
+    expect(res.items.slice(19).every((item) => item.source_row === 2)).toBe(true);
+    expect(res.items.slice(24).map((item) => item.part_number)).toEqual([
+      '6205 2RSH',
+      'NU205-ECP',
+      'dsbc 50 100 ppva n3',
+      '6ES72141AG400XB0',
+    ]);
   });
 
   it('parses real-world AutomationDirect CLICK analog I/O catalog PDF without fabricating fields or extracting prices as names', async () => {
@@ -436,6 +450,80 @@ describe('PDF Parser', () => {
 
     const blankPdf = await makePdfBuffer(['   ', '']);
     await expect(parsePdf(blankPdf)).rejects.toThrow(EmptyFileError);
+  });
+
+  it('splits pipe/multi-space columns, handles 3-column rows, and preserves space/comma SKUs', async () => {
+    const pdfBuf = await makePdfBuffer([
+      'ACME INDUSTRIAL CATALOG',
+      'https://www.example.com/catalog',
+      'Part Number | Product Name | Manufacturer | Size',
+      '3205 A | Double Row Angular Contact Ball Bearing | SKF | 25x52x20.6 mm',
+      'NU 205 ECP    Single Row Cylindrical Roller Bearing    SKF    25x52x15 mm',
+      'dsbc 50 100 ppva n3 | ISO cylinder DSBC-50-100-PPVA-N3 | Festo',
+      'PUN-H-8X1,25-SW    Plastic tubing PUN-H-8X1,25-SW    Festo    8 mm OD x 5.7 mm ID',
+      'Page 1 of 1',
+    ]);
+
+    const res = await parsePdf(pdfBuf);
+    expect(res.valid_items).toBe(4);
+    expect(res.items).toEqual([
+      {
+        part_number: '3205 A',
+        product_name: 'Double Row Angular Contact Ball Bearing',
+        manufacturer: 'SKF',
+        size: '25x52x20.6 mm',
+        source_row: 1,
+      },
+      {
+        part_number: 'NU 205 ECP',
+        product_name: 'Single Row Cylindrical Roller Bearing',
+        manufacturer: 'SKF',
+        size: '25x52x15 mm',
+        source_row: 1,
+      },
+      {
+        part_number: 'dsbc 50 100 ppva n3',
+        product_name: 'ISO cylinder DSBC-50-100-PPVA-N3',
+        manufacturer: 'Festo',
+        size: undefined,
+        source_row: 1,
+      },
+      {
+        part_number: 'PUN-H-8X1,25-SW',
+        product_name: 'Plastic tubing PUN-H-8X1,25-SW',
+        manufacturer: 'Festo',
+        size: '8 mm OD x 5.7 mm ID',
+        source_row: 1,
+      },
+    ]);
+  });
+
+  it('joins wrapped continuation lines to the preceding product and flags invalid rows with page and line numbers', async () => {
+    const pdfBuf = await makePdfBuffer([
+      'PERSYNX TEST CATALOG',
+      '6EP1334-2BA20 | SITOP PSU100S Power Supply | Siemens',
+      '24V DC / 10A, 70x125x120 mm',
+      'Missing Part Number Contactor Siemens 25A / 11 kW',
+      'www.siemens.com/sitop',
+      '1 / 1',
+    ]);
+
+    const res = await parsePdf(pdfBuf);
+    expect(res.valid_items).toBe(1);
+    expect(res.invalid_items).toBe(1);
+    expect(res.items[0]).toEqual({
+      part_number: '6EP1334-2BA20',
+      product_name: 'SITOP PSU100S Power Supply',
+      manufacturer: 'Siemens',
+      size: '24V DC / 10A, 70x125x120 mm',
+      source_row: 1,
+    });
+    expect(res.warnings.some((w) => w.code === 'PDF_CONTINUATION_MERGED')).toBe(true);
+    expect(
+      res.warnings.some(
+        (w) => w.code === 'PDF_MISSING_PART_NUMBER' && /page 1, line \d+/.test(w.message)
+      )
+    ).toBe(true);
   });
 
   it('throws MalformedFileError on invalid PDF bytes', async () => {

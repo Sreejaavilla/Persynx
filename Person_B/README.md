@@ -47,7 +47,7 @@ Persynx/
 │   │   ├── middleware/upload.ts  # Multer storage, size limits & magic-byte checks
 │   │   ├── parsers/
 │   │   │   ├── excelParser.ts    # Day 3 modular Excel parser
-│   │   │   ├── pdfParser.ts      # Baseline PDF parser (Day 4 improvement target)
+│   │   │   ├── pdfParser.ts      # Day 4 PDF parser (tabular, card, key-value & wrapped lines)
 │   │   │   ├── types.ts          # Parser errors, mapping types & ParseResult
 │   │   │   └── validation.ts     # Shared Zod record validation & warning builder
 │   │   ├── routes/uploadRoutes.ts
@@ -105,6 +105,15 @@ Refactored and verified the Excel ingestion pipeline:
   - **Clean Excel (`benchmark_products.xlsx`):** **24/24** ground-truth records matched (**100.0%** across all fields; **28** rows parsed, header row `1`, `0` warnings).
   - **Zod validation:** **28/28** parsed items pass `ParsedItemSchema` on both spreadsheets.
 
+### Day 4 — PDF Parser (`backend/src/parsers/pdfParser.ts`)
+Upgraded the PDF parser to pass all benchmark and real-world checks without modifying the shared `ParsedItem` contract:
+- **Page-by-page extraction & cleaning (`extractPdfPages`, `cleanPdfLines`):** Extracts text per page using `pdf-parse`, removes repeated running headers/footers on pages 2+ (while preserving first-page product titles), removes page numbers (`Page X of Y`, `X / Y`), URLs, and blank lines, and preserves 1-based page (`source_row`) and line numbers.
+- **Delimited & space/comma SKU support:** Splits `\t`, `|`, and `2+ spaces` columns cleanly, handles 3-column rows with empty `Size` (`undefined`), supports internal commas (`PUN-H-8X1,25-SW`) and space-separated part numbers (`3205 A`, `NU 205 ECP`, `6205 2RSH`, `22210 E`, `dsbc 50 100 ppva n3`) **without normalizing part numbers**.
+- **Wrapped lines & invalid-row reporting (`tryMergeContinuationLine`):** Merges wrapped specification/size or product-name continuation lines into the preceding row, emits page/line warnings (`PDF_MISSING_PART_NUMBER`, `PDF_INVALID_RECORD`) for invalid rows, and throws `EmptyFileError` / `MalformedFileError` on empty, scanned/image-only, or corrupt PDFs.
+- **Benchmark & real-world results:**
+  - **PDF benchmark (`benchmark_products.pdf`):** **28/28** rows parsed (**24/24** ground-truth match at **100.0%** across all fields, exact PDF pages `1` and `2` in `source_row`, **28/28** pass `ParsedItemSchema`).
+  - **Real-world AutomationDirect PDFs:** Both `automationdirect_click_analog_io.pdf` (`65` valid items) and `automationdirect_p2_io.pdf` (`7` valid items, `P2-RS` -> `Remote Slave Module`) pass all tests.
+
 ---
 
 ## 4. Current Status Summary
@@ -114,7 +123,7 @@ Refactored and verified the Excel ingestion pipeline:
 | Shared `ParsedItem` & `ParsedItemSchema` (`types/parsed-item.ts`) | **Completed** | Unchanged 5-field contract; `batch_items` DB mapping awaiting Person A confirmation |
 | Day 2 Verified Benchmark (`benchmark/`) | **Completed** | 24 verified OEM products + 4 formatting variations across Excel, PDF & `ground_truth.json` |
 | Excel Parser (`excelParser.ts`) | **Completed** | 12/12 Excel tests pass; 24/24 ground-truth & 28/28 row accuracy on clean & messy Excel |
+| PDF Parser (`pdfParser.ts`) | **Completed (text-based PDFs)** | **28/28** tests pass overall (all PDF parser & upload API PDF tests pass; **24/24** benchmark accuracy; both AutomationDirect PDFs pass). Scanned/image-only PDFs without OCR text layer still return `EmptyFileError`. |
 | Upload API & Magic-Byte Validation (`uploadRoutes.ts`) | **Implemented (local)** | Local parsing, `422` manual remap, and file cleanup work; persistence/auth pending Person A |
 | Frontend Workspace (`frontend/`) | **Implemented (UI)** | `/upload` workspace functional locally; `/login` awaits Person A's `NEXT_PUBLIC_AUTH_API_URL` |
-| PDF Parser (`pdfParser.ts`) | **Partially working** | `5/6` PDF parser tests pass (real-world AutomationDirect PDFs pass), while **2 benchmark PDF tests fail** (`expected 23 to be 28` in `backend/tests/parsers.test.ts` — `PDF Parser > parses benchmark_products.pdf (24 canonical + 4 near-duplicate variants = 28 rows) and numeric source_row`, and `backend/tests/uploadApi.test.ts` — `File Upload API > POST /upload parses benchmark PDF`). These belong to PDF parsing (`PART_NUMBER_TOKEN_RE` rejecting space-separated and comma-containing SKUs), **not** Excel parsing. **Scheduled for Day 4.** |
 | Auth Backend, DB Persistence (`batch_items`), ERP Duplicate Checking | **Pending Person A** | Not in repository; no mock auth or fabricated duplicate checks |
