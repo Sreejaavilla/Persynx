@@ -11,14 +11,20 @@ Persynx is an application for importing industrial product catalogs and Bills of
 - **Excel parser** ([backend/src/parsers/excelParser.ts](backend/src/parsers/excelParser.ts)): Modular `.xlsx`/`.xls` ingestion (`readSheet`, `detectHeaderRow`, `mapColumns`, `cleanRow`, `parseExcel`) with 20-row header scanning, alias matching, messy-layout handling, row cleaning, 1-based `source_row` tracking, row-level skip warnings, and manual remapping support.
 - **PDF parser** ([backend/src/parsers/pdfParser.ts](backend/src/parsers/pdfParser.ts)): Heuristic text-layer PDF extraction via `pdf-parse` (with no LLM fallback) for tabular rows, key-value blocks, multi-line catalog cards, wrapped continuation lines, and space/comma-containing part numbers, emitting warnings when extraction is uncertain (see [Known PDF Limitations](#pdf-extraction-approach--known-limitations)).
 - **File upload API** ([backend/src/routes/uploadRoutes.ts](backend/src/routes/uploadRoutes.ts), [backend/src/middleware/upload.ts](backend/src/middleware/upload.ts)): Express + Multer endpoints for uploading, magic-byte validating, remapping (`422` recovery), and deleting temporary files in `uploads/`.
-- **Frontend UI** ([frontend/](frontend/)): Next.js + Tailwind CSS workspace at `/upload` (rendered at `/`) with drag-and-drop selection, upload progress, manual Excel column-mapping dropdowns, warnings/errors panel, product preview table, and a `/login` UI shell ready for backend auth integration.
-- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, along with 2 real-world AutomationDirect PDF samples and 31 Vitest tests.
+- **Frontend UI** ([frontend/](frontend/)): Next.js + Tailwind CSS ingestion workspace with:
+  - Protected `/upload` (rendered at `/`) redirecting unauthenticated or `401`/expired sessions to `/login`, plus header Logout control.
+  - Live `/login` authenticating via Person A's `POST /api/v1/auth/login` (`accessToken` + user session storage).
+  - Centralized API client (`frontend/src/lib/api.ts`) & session helper (`frontend/src/lib/auth.ts`) injecting `Authorization: Bearer <accessToken>` and mapping all upload/auth/network errors.
+  - Full-dataset preview table (Part Number, Product Name, Manufacturer, Size, Source Row, Row Status, Item Status, Duplicate Detection, Warning Text) with scrolling, pagination, and filters.
+  - Excel `422` column mapping panel + post-parse **Adjust Mapping** flow via `POST /upload/:fileId/remap` and visible `DELETE /upload/:fileId` error handling.
+  - Batch & duplicate integration (`POST /api/v1/batches`, `GET /api/v1/batches/:id`) associating `EXACT`, `FUZZY` (+ score), and `NONE` results and `PENDING` status by composite key (`partNumber` + `sourceRow`).
+- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/), [frontend/tests/](frontend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, 2 real-world AutomationDirect PDF samples, 31 backend Vitest tests, and 5 frontend Vitest tests.
 
-### Planned / Pending Integration (Person A — Persistence, Auth & Deduplication)
-Person A owns the database, migrations, authentication backend, ERP product catalog records, batch persistence, and duplicate normalization/checking. Those modules are not yet in this repository.
+### Planned / Integration Status (Person A — Persistence, Auth & Deduplication)
+Person A's database, migrations, authentication routes (`/api/v1/auth/*`), and batch duplicate-checking routes (`/api/v1/batches/*`) live on `origin/feature/person-a-auth-batches` and require PostgreSQL; they are **not merged into `feature/person-b` yet**.
 
-- **Authentication (`/login`)**: Renders the operator sign-in form and explicitly reports that backend authentication integration (`NEXT_PUBLIC_AUTH_API_URL`) is pending; it does not fake login or issue mock tokens.
-- **Batch persistence (`batch_items`) & duplicate checking**: `POST /upload` parses and validates items locally without writing to a database or fabricating ERP duplicate-check results. Part-number normalization (`6205 2RSH` vs `6205-2RSH`) is intentionally deferred to Person A's duplicate checker.
+- **Frontend Integration**: The frontend is wired directly against Person A's inspected contracts (`POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/batches`, `GET /api/v1/batches/:id`) without mocking auth tokens or fabricating duplicate results.
+- **Standalone Branch Behaviour**: When running solely against `feature/person-b`'s upload server without Person A's backend, `/login` and `/api/v1/batches` report the actual `404` / unreachable endpoint error rather than faking login or ERP matches.
 
 ---
 
@@ -43,10 +49,12 @@ Persynx/
 │       ├── parsers.test.ts
 │       └── uploadApi.test.ts
 ├── frontend/                 # Next.js + Tailwind CSS UI (@persynx/frontend)
-│   └── src/
-│       ├── app/              # /, /upload, /login
-│       ├── components/
-│       └── lib/
+│   ├── src/
+│   │   ├── app/              # /, /upload, /login
+│   │   ├── components/       # Header/Logout, FileDropzone, ColumnMappingPanel, ProductPreviewTable, WarningsAndErrorsPanel
+│   │   └── lib/              # api.ts (central client), auth.ts (token session), batch.ts (item association), types.ts
+│   └── tests/
+│       └── apiAndBatch.test.ts
 ├── types/
 │   └── parsed-item.ts        # Shared ParsedItem interface and ParsedItemSchema (@persynx/types)
 ├── docs/                     # Real-world PDF parser test notes
@@ -77,15 +85,25 @@ npm install
 npm run build:types
 ```
 
-### 2. Optional environment files
+### 2. Environment variables & backend connection configuration
 
 ```bash
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env.local
 ```
 
-- `backend/.env`: `PORT` (`4000`), `UPLOAD_DIR` (`../uploads`), `MAX_UPLOAD_SIZE_MB` (`10`), `CORS_ORIGIN` (`http://localhost:3000`)
-- `frontend/.env.local`: `NEXT_PUBLIC_API_URL` (`http://localhost:4000`), `NEXT_PUBLIC_AUTH_API_URL` (optional, unused until Person A provides the auth endpoint)
+- **Backend (`backend/.env`)**:
+  - `PORT` (`4000` default on `feature/person-b`; Person A's integrated backend uses `5000`)
+  - `UPLOAD_DIR` (`../uploads`)
+  - `MAX_UPLOAD_SIZE_MB` (`10`)
+  - `CORS_ORIGIN` (`http://localhost:3000`)
+- **Frontend (`frontend/.env.local`)**:
+  - `NEXT_PUBLIC_API_URL` (required/defaulted: `http://localhost:4000` — base URL for `POST /upload`, `POST /upload/:fileId/remap`, `DELETE /upload/:fileId`).
+  - `NEXT_PUBLIC_AUTH_API_URL` (optional override for Person A's auth & batch routes `/api/v1/auth/*` and `/api/v1/batches/*`; when unset, defaults to `NEXT_PUBLIC_API_URL`).
+
+#### Connection modes
+- **Single integrated backend** (e.g., merged branch with auth, batches, and upload on one Express app): set `NEXT_PUBLIC_API_URL=http://localhost:5000` and leave `NEXT_PUBLIC_AUTH_API_URL` empty.
+- **Split local servers**: keep `NEXT_PUBLIC_API_URL=http://localhost:4000` for Person B's parser/upload server and set `NEXT_PUBLIC_AUTH_API_URL=http://localhost:5000` for Person A's auth/batch server.
 
 ### 3. Start backend and frontend
 
@@ -99,13 +117,50 @@ npm run dev:backend
 npm run dev:frontend
 ```
 
-Production build and start:
+To build and run only the frontend in production mode:
+
+```bash
+npm run build:types
+npm run typecheck --workspace=frontend
+npm run build:frontend
+npm run start:frontend
+```
+
+Full workspace production build:
 
 ```bash
 npm run build
 npm run start:backend
 npm run start:frontend
 ```
+
+---
+
+## Frontend Workflow, Batch Integration & Known Limitations
+
+### 1. Authentication & Route Protection (`/login` -> `/upload`)
+- Unauthenticated visits to `/` or `/upload` check stored token presence and JWT `exp` (`frontend/src/lib/auth.ts`) and redirect to `/login`.
+- `/login` submits `{ email, password }` to Person A's `POST /api/v1/auth/login`, stores the returned `accessToken` + `user`, handles loading states, `401 INVALID_CREDENTIALS`, and network/404 errors clearly, and redirects to `/upload`.
+- The centralized client (`frontend/src/lib/api.ts`) injects `Authorization: Bearer <accessToken>` on protected API calls and automatically clears the token + redirects to `/login?reason=expired` on HTTP `401`.
+- **Logout** in the header clears stored session credentials and redirects to `/login`.
+
+### 2. Upload, Manual Mapping & Preview (`/upload`)
+- Drag-and-drop or file picker uploads `.xlsx`, `.xls`, and `.pdf` (10 MB limit) to `POST /upload` with live XHR progress.
+- Displays mapped, human-readable errors for `NO_FILE`, `EMPTY_FILE`, `UNSUPPORTED_FILE_TYPE`, `INVALID_FILE_CONTENT`, `FILE_TOO_LARGE`, `MISSING_REQUIRED_COLUMNS`, `UPLOAD_NOT_FOUND`, and network failures.
+- When `POST /upload` returns HTTP `422 MISSING_REQUIRED_COLUMNS`, the mapping panel opens with pre-filled `mapping_suggestions` and sends user edits to `POST /upload/:fileId/remap` without re-uploading. An **Adjust Mapping** button is also available after successful Excel parses.
+- **Parsed Product Preview** shows all parsed rows (scrollable + configurable `All / 25 / 50` view), Total / Valid / Invalid / Duplicate counts above the table, status text badges, and inline `Warning Text`.
+- **Clear Upload** calls `DELETE /upload/:fileId`, surfaces server deletion errors visibly if the request fails, and clears preview state once deleted.
+
+### 3. Batch Creation & Duplicate Detection Integration (Phase 2)
+- After parsing succeeds (with `items.length > 0`), the frontend calls `POST /api/v1/batches` with `{ filename, items }` (plus an `Idempotency-Key` UUID header), stores the returned `batch.id`, and retrieves persisted batch details from `GET /api/v1/batches/:id`.
+- Returned `BatchItemRecord` entries are matched back to preview rows by composite keys (`(part_number, source_row, product_name)` -> `(part_number, source_row)` -> `(part_number, product_name)`) in `frontend/src/lib/batch.ts` without assuming array ordering.
+- Each synced row displays its processing `Item Status` (`PENDING` on creation) separately from `Duplicate Detection` (`EXACT`, `FUZZY` with percentage score, or `NONE`) and the matched ERP identifier/product details.
+
+### 4. Known Frontend & Integration Limitations
+- **Person A backend not on `feature/person-b`**: `/api/v1/auth/*` and `/api/v1/batches/*` reside on `origin/feature/person-a-auth-batches` and require PostgreSQL; when running only `feature/person-b`, login/batch requests report the HTTP `404` or unreachable endpoint error honestly without mocking auth or duplicate results.
+- **Matched ERP label detail**: Person A's current `POST /api/v1/batches` and `GET /api/v1/batches/:id` queries return `matchedErpId` (UUID), `matchScore`, and `matchClassification` without joining `matchedErp { partNumber, productName }`, so the UI renders `ERP ID: <uuid>` until Person A expands the Prisma `select` to include `matchedErp`.
+- **Remapping & session limits**: Excel column remapping is Excel-only; the backend upload `file_id` registry is in memory (cleared on restart or after 1 hour); Person A's batch endpoint limits submissions to 250 items per batch.
+- **Client-side token gate**: Route protection enforces client-side JWT presence + `exp` check plus server `401` enforcement via `/api/v1/auth/me` and protected API routes (Next.js edge middleware does not hold server-side cookies).
 
 ---
 
@@ -252,6 +307,9 @@ The [benchmark/](benchmark/) dataset contains **24 manufacturer-verified industr
 # Run backend parser and upload API test suite (Vitest)
 npm test
 
+# Run frontend auth, API client, and batch association tests (Vitest)
+npm run test --workspace=frontend
+
 # Typecheck backend and frontend workspaces
 npm run typecheck --workspace=backend
 npm run typecheck --workspace=frontend
@@ -260,7 +318,8 @@ npm run typecheck --workspace=frontend
 npm run measure:accuracy
 ```
 
-**Latest `npm test` status (`31 passed, 0 failed` across 31 tests):**
+**Latest `npm test` status (`31 passed, 0 failed` across 31 backend tests; `5 passed, 0 failed` on frontend tests):**
+- **Frontend Auth, Client & Batch (`frontend/tests/apiAndBatch.test.ts`)**: **5/5 passed** (JWT expiration & clearing, `POST /api/v1/auth/login` + `401` handling, `Authorization: Bearer` injection + `401` session reset/redirect, `DELETE`/remap error formatting across all 7 error codes, and composite-key batch association).
 - **Excel Parser (`backend/tests/parsers.test.ts`)**: **12/12 passed** (messy & clean benchmarks, `.xls` BIFF8, blank rows, empty optional fields, duplicate warnings, empty/malformed files, missing/row-21+ headers, alternate aliases, numeric cells, space collapsing, part-number preservation, missing `part_number` warnings, and `readSheet`/`detectHeaderRow`/`mapColumns`/`cleanRow` helpers).
 - **PDF Parser (`backend/tests/parsers.test.ts`)**: **8/8 passed** (generated benchmark PDF `28/28` with page numbers & Zod validation, both real-world AutomationDirect PDFs tested for parsing and no fabricated fields, pipe/multi-space splitting, 3-column rows, space/comma SKUs, wrapped continuation merging, page/line invalid-row warnings, and empty/malformed PDFs).
 - **Zod Validation (`backend/tests/parsers.test.ts`)**: **2/2 passed**.

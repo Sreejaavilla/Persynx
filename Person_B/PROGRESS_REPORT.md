@@ -191,5 +191,19 @@
 - **Accuracy script (`npm run measure:accuracy`):** Clean Excel **24/24 (100.0%)**, Messy Excel **24/24 (100.0%)**, PDF Catalog **24/24 (100.0%)**.
 
 ### Remaining Issues
-- Upload registry (`uploadRegistry` in `backend/src/middleware/upload.ts`) is in-memory for local remap/cleanup sessions; restarting the backend clears active `file_id` mappings.
-- Person A's auth, database persistence (`batch_items`), and ERP duplicate-checking integration remain pending.
+- Upload registry (`uploadRegistry` in `backend/src/middleware/upload.ts`) is in-memory for local remap/cleanup sessions; restarting the backend clears active `file_id` mappings (stale files older than 1 hour are cleaned on startup/before uploads).
+- Person A's auth, database persistence (`batch_items`), and ERP duplicate-checking modules live on `origin/feature/person-a-auth-batches` and await branch integration.
+
+---
+
+## Day 6 — Complete Frontend Implementation (Phases 1 & 2)
+
+### Actual Work Completed
+- **Phase 1 (Foundation & Upload Workflow):**
+  - Built `frontend/src/lib/auth.ts` (`persynx_access_token` storage, JWT `exp` expiry check, session clear, login redirect) and upgraded `frontend/src/lib/api.ts` (env-based URLs `NEXT_PUBLIC_API_URL` + optional `NEXT_PUBLIC_AUTH_API_URL`, automatic `Authorization: Bearer` header, centralized JSON/XHR handling, `401` token clear + redirect to `/login?reason=expired`, human-readable messages for all upload error codes, and visible `DELETE /upload/:fileId` failure handling).
+  - Implemented `/login` (`frontend/src/app/login/page.tsx`) wired to Person A's `POST /api/v1/auth/login` (`accessToken`), protected `/` and `/upload`, and added header Logout (`frontend/src/components/AppHeader.tsx`).
+  - Upgraded `ProductPreviewTable.tsx` (all rows visible with scrolling + pagination toggle, Total/Valid/Invalid summary badges, explicit `Warning Text` column, empty-result state), `ColumnMappingPanel.tsx` (422 mapping errors + `Adjust Mapping` toggle after Excel parse), and `WarningsAndErrorsPanel.tsx`.
+- **Phase 2 (Person A Batch API & Duplicate Detection):**
+  - Inspected Person A's actual routes on `origin/feature/person-a-auth-batches` (`POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/batches`, `GET /api/v1/batches/:id`).
+  - Integrated `createBatch` + `getBatchById` after upload/remap in `upload/page.tsx` and built `frontend/src/lib/batch.ts` (`associateBatchItemsWithPreviewRows`) to match `BatchItem` duplicate classification (`EXACT`, `FUZZY` + score, `NONE`) and `PENDING` status back to `preview_rows` via composite keys (`partNumber`, `sourceRow`, `productName`) without modifying `preview_rows`'s reserved fields (`duplicate_flag`, `matched_erp_id`, `match_score`).
+- **Tests:** Added `frontend/tests/apiAndBatch.test.ts` (`5/5` passed) verifying JWT expiry, login/401 handling, batch creation & 401 redirect, `DELETE`/remap error formatting, and non-index batch association.

@@ -52,6 +52,10 @@ export interface PreviewItemRow {
   size?: string;
   validation_status: PreviewRowStatus;
   validation_messages: string[];
+  // Reserved optional fields on the frozen Day 5 upload contract
+  duplicate_flag?: boolean;
+  matched_erp_id?: string | null;
+  match_score?: number | null;
 }
 
 export interface UploadResponse {
@@ -63,10 +67,104 @@ export interface UploadResponse {
   valid_items: number;
   invalid_items: number;
   items: ParsedItem[];
+  preview?: ParsedItem[];
   preview_rows: PreviewItemRow[];
   mapping_suggestions: MappingSuggestions | Record<string, never>;
   available_columns: string[];
   detected_header_row?: number | null;
   warnings: ParseWarning[];
   validation_errors: ValidationErrorDetail[];
+}
+
+export interface DeleteUploadResponse {
+  success: boolean;
+  cleared: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string | null;
+  createdAt: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  success: boolean;
+  accessToken: string;
+  user: AuthUser;
+}
+
+export interface MeResponse {
+  success: boolean;
+  user: AuthUser;
+}
+
+export type BatchStatus =
+  | 'UPLOADED'
+  | 'PARSING'
+  | 'PARSED'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export type BatchItemStatus =
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'MATCHED'
+  | 'RESEARCHED'
+  | 'SYNCED'
+  | 'FAILED';
+
+export type MatchClassification = 'EXACT' | 'FUZZY' | 'NONE';
+
+export interface MatchedErpSummary {
+  id?: string;
+  partNumber?: string;
+  productName?: string;
+  manufacturer?: string | null;
+}
+
+export interface BatchItemRecord {
+  id?: string;
+  partNumber: string;
+  normalizedPartNumber: string;
+  productName: string;
+  manufacturer: string | null;
+  size: string | null;
+  status: BatchItemStatus;
+  duplicateFlag: boolean;
+  matchedErpId: string | null;
+  matchScore: number | null;
+  matchClassification: MatchClassification;
+  sourceRow: number | null;
+  sourcePage?: number | null;
+  sourceUrl?: string | null;
+  fetchedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  matchedErp?: MatchedErpSummary | null;
+}
+
+export interface BatchRecord {
+  id: string;
+  filename: string;
+  status: BatchStatus;
+  createdAt: string;
+  itemCount: number;
+  items: BatchItemRecord[];
+}
+
+export interface CreateBatchRequest {
+  filename: string;
+  items: ParsedItem[];
+}
+
+export interface BatchResponse {
+  success: boolean;
+  batch: BatchRecord;
 }

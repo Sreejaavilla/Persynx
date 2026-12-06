@@ -122,14 +122,19 @@ Verified and aligned the upload endpoints with Day 5 requirements:
 
 ---
 
+- **Upload registry (`uploadRegistry`):** In-memory for local remap/cleanup sessions; restarting the backend clears active `file_id` mappings, and stale files older than 1 hour are cleaned on startup / before uploads.
+- **Frontend Auth & Batch Integration (Day 6):** Completed the centralized API client (`frontend/src/lib/api.ts`), JWT session helper (`frontend/src/lib/auth.ts`), protected `/upload` + header Logout, `/login` calling Person A's `POST /api/v1/auth/login` (`accessToken`), full-dataset preview with Warning Text + `Adjust Mapping` + visible `DELETE` error handling, and Phase 2 batch & duplicate detection (`POST /api/v1/batches`, `GET /api/v1/batches/:id`) associating `EXACT`, `FUZZY` + score, `NONE`, and `PENDING` status by composite key (`frontend/src/lib/batch.ts`).
+
+---
+
 ## 4. Current Status Summary
 
 | Feature / Area | Status | Notes |
 |---|---|---|
-| Shared `ParsedItem` & `ParsedItemSchema` (`types/parsed-item.ts`) | **Completed** | Unchanged 5-field contract; `batch_items` DB mapping awaiting Person A confirmation |
+| Shared `ParsedItem` & `ParsedItemSchema` (`types/parsed-item.ts`) | **Completed** | Unchanged 5-field contract; `batch_items` DB mapping defined in Person A branch |
 | Day 2 Verified Benchmark (`benchmark/`) | **Completed** | 24 verified OEM products + 4 formatting variations across Excel, PDF & `ground_truth.json` |
 | Excel Parser (`excelParser.ts`) | **Completed** | 12/12 Excel tests pass; 24/24 ground-truth & 28/28 row accuracy on clean & messy Excel |
-| PDF Parser (`pdfParser.ts`) | **Completed (text-based PDFs)** | **28/28** tests pass overall (all PDF parser & upload API PDF tests pass; **24/24** benchmark accuracy; both AutomationDirect PDFs pass). Scanned/image-only PDFs without OCR text layer still return `EmptyFileError`. |
-| Upload API & Magic-Byte Validation (`uploadRoutes.ts`, `upload.ts`) | **Completed (Day 5)** | **6/6** upload API tests pass (`400`/`413`/`415`/`422`, remap, consistent preview, cleanup, Person A readiness fields); persistence/auth pending Person A |
-| Frontend Workspace (`frontend/`) | **Implemented (UI)** | `/upload` workspace functional locally; `/login` awaits Person A's `NEXT_PUBLIC_AUTH_API_URL` |
-| Auth Backend, DB Persistence (`batch_items`), ERP Duplicate Checking | **Pending Person A** | Not in repository; no mock auth or fabricated duplicate checks |
+| PDF Parser (`pdfParser.ts`) | **Completed (text-based PDFs)** | 8/8 PDF parser tests pass (**24/24** benchmark accuracy; both AutomationDirect PDFs pass). Scanned/image-only PDFs return `EmptyFileError`. |
+| Upload API & Magic-Byte Validation (`uploadRoutes.ts`, `upload.ts`) | **Completed (Day 5 + cleanup)** | **9/9** upload API tests pass (`400`/`413`/`415`/`422`, `.xls`, remap, `DELETE`->`404`, 1-hour cleanup, consistent preview) |
+| Frontend Workspace (`frontend/`) | **Completed (Day 6 Phases 1 & 2)** | **5/5** frontend Vitest tests pass; `/login`, protected `/upload`, preview/mapping/error states, and Person A batch/duplicate UI ready |
+| Auth Backend, DB Persistence (`batch_items`), ERP Duplicate Checking | **Pending Branch Integration (Person A)** | Live on `origin/feature/person-a-auth-batches`; not yet merged into `feature/person-b` (requires PostgreSQL) |
