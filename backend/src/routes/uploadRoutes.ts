@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import { NextFunction, Request, Response, Router } from 'express';
 import multer from 'multer';
 import {
+  cleanupExpiredUploads,
   createUploadMiddleware,
   deleteRegisteredUpload,
   getRegisteredUpload,
+  markUploadPathInFlight,
   registerUpload,
   removeFileQuietly,
   sanitizeOriginalFilename,
@@ -116,10 +118,13 @@ function parseManualMappingInput(raw: unknown): ManualColumnMapping | undefined 
 
 export function createUploadRouter(options?: UploadRouterOptions): Router {
   const router = Router();
+  const uploadDir = options?.uploadDir;
+  cleanupExpiredUploads(uploadDir);
   const upload = createUploadMiddleware(options);
   const singleUpload = upload.single('file');
 
   const handleMulter = (req: Request, res: Response, next: NextFunction) => {
+    cleanupExpiredUploads(uploadDir);
     singleUpload(req, res, (err: unknown) => {
       if (!err) {
         next();
@@ -176,6 +181,7 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
     );
     const typedExt = extension as SupportedFileExtension;
     const fileType: 'excel' | 'pdf' = typedExt === '.pdf' ? 'pdf' : 'excel';
+    const releaseInFlight = markUploadPathInFlight(uploadedFile.path);
 
     try {
       if (uploadedFile.size === 0) {
@@ -273,6 +279,8 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         code: 'INTERNAL_PARSE_ERROR',
         message: err instanceof Error ? err.message : 'Unexpected parsing error.',
       });
+    } finally {
+      releaseInFlight();
     }
   });
 
@@ -297,6 +305,7 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
       return;
     }
 
+    const releaseInFlight = markUploadPathInFlight(record.storedPath);
     try {
       const manualMapping = parseManualMappingInput(req.body?.column_mapping ?? req.body);
       const sheetName =
@@ -343,6 +352,8 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         code: 'INTERNAL_REMAP_ERROR',
         message: err instanceof Error ? err.message : 'Failed to remap uploaded file.',
       });
+    } finally {
+      releaseInFlight();
     }
   });
 

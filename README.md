@@ -12,7 +12,7 @@ Persynx is an application for importing industrial product catalogs and Bills of
 - **PDF parser** ([backend/src/parsers/pdfParser.ts](backend/src/parsers/pdfParser.ts)): Heuristic text-layer PDF extraction via `pdf-parse` (with no LLM fallback) for tabular rows, key-value blocks, multi-line catalog cards, wrapped continuation lines, and space/comma-containing part numbers, emitting warnings when extraction is uncertain (see [Known PDF Limitations](#pdf-extraction-approach--known-limitations)).
 - **File upload API** ([backend/src/routes/uploadRoutes.ts](backend/src/routes/uploadRoutes.ts), [backend/src/middleware/upload.ts](backend/src/middleware/upload.ts)): Express + Multer endpoints for uploading, magic-byte validating, remapping (`422` recovery), and deleting temporary files in `uploads/`.
 - **Frontend UI** ([frontend/](frontend/)): Next.js + Tailwind CSS workspace at `/upload` (rendered at `/`) with drag-and-drop selection, upload progress, manual Excel column-mapping dropdowns, warnings/errors panel, product preview table, and a `/login` UI shell ready for backend auth integration.
-- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, along with 2 real-world AutomationDirect PDF samples and 28 Vitest tests.
+- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, along with 2 real-world AutomationDirect PDF samples and 31 Vitest tests.
 
 ### Planned / Pending Integration (Person A — Persistence, Auth & Deduplication)
 Person A owns the database, migrations, authentication backend, ERP product catalog records, batch persistence, and duplicate normalization/checking. Those modules are not yet in this repository.
@@ -126,6 +126,78 @@ npm run start:frontend
 - `POST /upload/:fileId/remap` — Re-parse an uploaded Excel file using user-selected `column_mapping`
 - `DELETE /upload/:fileId` — Remove an uploaded file from `uploads/`
 
+#### Example Successful `POST /upload` Response
+
+```json
+{
+  "success": true,
+  "file_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "filename": "benchmark_products.xlsx",
+  "file_type": "excel",
+  "total_items": 28,
+  "valid_items": 28,
+  "invalid_items": 0,
+  "items": [
+    {
+      "part_number": "6205-2RSH",
+      "product_name": "Deep groove ball bearing",
+      "manufacturer": "SKF",
+      "size": "25x52x15 mm",
+      "source_row": 2
+    }
+  ],
+  "preview": [
+    {
+      "part_number": "6205-2RSH",
+      "product_name": "Deep groove ball bearing",
+      "manufacturer": "SKF",
+      "size": "25x52x15 mm",
+      "source_row": 2
+    }
+  ],
+  "preview_rows": [
+    {
+      "row_index": 1,
+      "source_row": 2,
+      "part_number": "6205-2RSH",
+      "product_name": "Deep groove ball bearing",
+      "manufacturer": "SKF",
+      "size": "25x52x15 mm",
+      "validation_status": "VALID",
+      "validation_messages": []
+    }
+  ],
+  "mapping_suggestions": {
+    "part_number": { "suggested_column": "Part Number", "confidence": 1, "matched_alias": "part number" },
+    "product_name": { "suggested_column": "Product Name", "confidence": 1, "matched_alias": "product name" },
+    "manufacturer": { "suggested_column": "Manufacturer", "confidence": 1, "matched_alias": "manufacturer" },
+    "size": { "suggested_column": "Size", "confidence": 1, "matched_alias": "size" }
+  },
+  "available_columns": ["Part Number", "Product Name", "Manufacturer", "Size"],
+  "detected_header_row": 1,
+  "warnings": [],
+  "validation_errors": []
+}
+```
+
+#### Upload API Error Codes
+
+| `code` | `status` | `when it happens` |
+|---|---|---|
+| `NO_FILE` | `400` | `POST /upload` receives no file in the `file` form field. |
+| `EMPTY_FILE` | `400` | Uploaded file is 0 bytes, or an Excel sheet / scanned PDF has no extractable text or rows. |
+| `UNSUPPORTED_FILE_TYPE` | `415` | Uploaded file extension is not `.xlsx`, `.xls`, or `.pdf`. |
+| `INVALID_FILE_CONTENT` | `400` | Binary magic bytes do not match the declared `.xlsx`, `.xls`, or `.pdf` extension. |
+| `FILE_TOO_LARGE` | `413` | Uploaded file exceeds `MAX_UPLOAD_SIZE_MB` (`10 MB` default). |
+| `MISSING_REQUIRED_COLUMNS` | `422` | Excel required columns (`part_number` or `product_name`) could not be auto-mapped (`available_columns` and `file_id` returned for remapping). |
+| `UPLOAD_NOT_FOUND` | `404` | `POST /upload/:fileId/remap` references an unknown, deleted, expired, or restart-cleared `file_id`. |
+
+#### Upload API Limitations
+
+- **Remapping is Excel-only**: `POST /upload/:fileId/remap` returns HTTP `400` (`REMAP_NOT_SUPPORTED`) for PDF files.
+- **In-memory `file_id` registry**: Active upload metadata is stored in memory and is lost after a backend restart.
+- **On-demand 1-hour file cleanup**: Stale files in `uploads/` older than 1 hour are deleted safely on router startup and before each new upload (never deleting `.gitkeep` or active uploads), rather than via a background cron timer while idle.
+
 ---
 
 ## Excel Parser Architecture & Behaviour
@@ -188,8 +260,8 @@ npm run typecheck --workspace=frontend
 npm run measure:accuracy
 ```
 
-**Latest `npm test` status (`28 passed, 0 failed` across 28 tests):**
+**Latest `npm test` status (`31 passed, 0 failed` across 31 tests):**
 - **Excel Parser (`backend/tests/parsers.test.ts`)**: **12/12 passed** (messy & clean benchmarks, `.xls` BIFF8, blank rows, empty optional fields, duplicate warnings, empty/malformed files, missing/row-21+ headers, alternate aliases, numeric cells, space collapsing, part-number preservation, missing `part_number` warnings, and `readSheet`/`detectHeaderRow`/`mapColumns`/`cleanRow` helpers).
 - **PDF Parser (`backend/tests/parsers.test.ts`)**: **8/8 passed** (generated benchmark PDF `28/28` with page numbers & Zod validation, both real-world AutomationDirect PDFs tested for parsing and no fabricated fields, pipe/multi-space splitting, 3-column rows, space/comma SKUs, wrapped continuation merging, page/line invalid-row warnings, and empty/malformed PDFs).
 - **Zod Validation (`backend/tests/parsers.test.ts`)**: **2/2 passed**.
-- **File Upload API (`backend/tests/uploadApi.test.ts`)**: **6/6 passed** (`POST /upload` on clean Excel and benchmark PDF `28/28` with consistent `ParsedItem` & Day 5 preview fields, path traversal sanitization, `422` missing-fields + remap flow, `415` unsupported extension/MIME rejection, `400` missing/empty/spoofed magic-byte rejection, and `413` file-size limits).
+- **File Upload API (`backend/tests/uploadApi.test.ts`)**: **9/9 passed** (`POST /upload` on clean `.xlsx`, valid `.xls` BIFF8 fixture, and benchmark PDF `28/28` with consistent `ParsedItem` & preview fields, path traversal sanitization, `422` missing-fields + remap flow, `DELETE /upload/:fileId` disk deletion + `404` on subsequent request, 1-hour stale-file cleanup, `415` unsupported extension/MIME rejection, `400` missing/empty/spoofed magic-byte rejection, and `413` file-size limits).

@@ -17,7 +17,10 @@ export interface StoredUploadRecord {
   createdAt: number;
 }
 
+export const UPLOAD_RETENTION_MS = 60 * 60 * 1000; // 1 hour
+
 const uploadRegistry = new Map<string, StoredUploadRecord>();
+const inFlightUploadPaths = new Set<string>();
 
 const ALLOWED_EXTENSIONS = new Set<string>(['.xlsx', '.xls', '.pdf']);
 
@@ -150,6 +153,82 @@ export function deleteRegisteredUpload(fileId: string): boolean {
   removeFileQuietly(record.storedPath);
   uploadRegistry.delete(fileId);
   return true;
+}
+
+/**
+ * Mark a file path on disk as actively being processed so concurrent cleanup passes skip it.
+ */
+export function markUploadPathInFlight(filePath: string): () => void {
+  const resolved = path.resolve(filePath);
+  inFlightUploadPaths.add(resolved);
+  return () => {
+    inFlightUploadPaths.delete(resolved);
+  };
+}
+
+/**
+ * Safely delete stale uploaded files older than maxAgeMs (1 hour by default),
+ * skipping .gitkeep, directories, recent files, and any active/in-flight uploads.
+ */
+export function cleanupExpiredUploads(
+  uploadDir = config.uploadDir,
+  maxAgeMs = UPLOAD_RETENTION_MS,
+  now = Date.now()
+): number {
+  if (!fs.existsSync(uploadDir)) return 0;
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(uploadDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  let deletedCount = 0;
+
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name === '.gitkeep') {
+      continue;
+    }
+
+    const fullPath = path.resolve(uploadDir, entry.name);
+    if (inFlightUploadPaths.has(fullPath)) {
+      continue;
+    }
+
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(fullPath);
+    } catch {
+      continue;
+    }
+
+    if (now - stats.mtimeMs <= maxAgeMs) {
+      continue;
+    }
+
+    let matchingRecord: StoredUploadRecord | undefined;
+    for (const record of uploadRegistry.values()) {
+      if (path.resolve(record.storedPath) === fullPath) {
+        matchingRecord = record;
+        break;
+      }
+    }
+
+    if (matchingRecord && now - matchingRecord.createdAt <= maxAgeMs) {
+      continue;
+    }
+
+    removeFileQuietly(fullPath);
+    if (matchingRecord) {
+      uploadRegistry.delete(matchingRecord.fileId);
+    }
+    if (!fs.existsSync(fullPath)) {
+      deletedCount += 1;
+    }
+  }
+
+  return deletedCount;
 }
 
 export function createUploadMiddleware(options?: {

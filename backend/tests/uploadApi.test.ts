@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 
 const BENCHMARK_DIR = path.resolve(__dirname, '../../benchmark');
+const FIXTURES_DIR = path.resolve(__dirname, './fixtures');
 
 function makeTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'persynx-upload-test-'));
@@ -230,5 +231,105 @@ describe('File Upload API', () => {
       });
     expect(bigRes.status).toBe(413);
     expect(bigRes.body.code).toBe('FILE_TOO_LARGE');
+  });
+
+  it('DELETE /upload/:fileId deletes the uploaded file and a subsequent request returns 404', async () => {
+    const buf = makeExcelBuffer([
+      ['Part Number', 'Product Name'],
+      ['6205-2RSH', 'Deep Groove Ball Bearing'],
+    ]);
+
+    const uploadRes = await request(app)
+      .post('/upload')
+      .attach('file', buf, {
+        filename: 'to_delete.xlsx',
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+
+    expect(uploadRes.status).toBe(200);
+    const fileId = uploadRes.body.file_id as string;
+    expect(fileId).toBeTruthy();
+
+    const storedBeforeDelete = fs
+      .readdirSync(tempUploadDir)
+      .filter((name) => name.includes('to_delete.xlsx'));
+    expect(storedBeforeDelete).toHaveLength(1);
+
+    const deleteRes = await request(app).delete(`/upload/${fileId}`);
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.success).toBe(true);
+    expect(deleteRes.body.cleared).toBe(true);
+
+    const storedAfterDelete = fs
+      .readdirSync(tempUploadDir)
+      .filter((name) => name.includes('to_delete.xlsx'));
+    expect(storedAfterDelete).toHaveLength(0);
+
+    const subsequentRes = await request(app)
+      .post(`/upload/${fileId}/remap`)
+      .send({ column_mapping: { part_number: 'Part Number', product_name: 'Product Name' } });
+
+    expect(subsequentRes.status).toBe(404);
+    expect(subsequentRes.body.success).toBe(false);
+    expect(subsequentRes.body.code).toBe('UPLOAD_NOT_FOUND');
+  });
+
+  it('POST /upload returns 200 for a genuine valid .xls test fixture', async () => {
+    const xlsPath = path.join(FIXTURES_DIR, 'valid_products.xls');
+    const rawHeader = fs.readFileSync(xlsPath).subarray(0, 4);
+    expect(rawHeader).toEqual(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]));
+
+    const res = await request(app)
+      .post('/upload')
+      .attach('file', xlsPath, {
+        contentType: 'application/vnd.ms-excel',
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.filename).toBe('valid_products.xls');
+    expect(res.body.file_type).toBe('excel');
+    expect(res.body.total_items).toBe(2);
+    expect(res.body.valid_items).toBe(2);
+    expect(res.body.items[0]).toMatchObject({
+      part_number: '6205-2RSH',
+      product_name: 'Deep Groove Ball Bearing',
+      manufacturer: 'SKF',
+      size: '25x52x15 mm',
+    });
+
+    await request(app).delete(`/upload/${res.body.file_id}`);
+  });
+
+  it('cleans up uploaded files older than 1 hour before new uploads without removing active uploads or .gitkeep', async () => {
+    const staleFile = path.join(tempUploadDir, '1700000000000-stale-orphaned.xlsx');
+    const gitkeepFile = path.join(tempUploadDir, '.gitkeep');
+    fs.writeFileSync(staleFile, 'stale');
+    fs.writeFileSync(gitkeepFile, '');
+
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    fs.utimesSync(staleFile, twoHoursAgo, twoHoursAgo);
+    fs.utimesSync(gitkeepFile, twoHoursAgo, twoHoursAgo);
+
+    const activeBuf = makeExcelBuffer([
+      ['Part Number', 'Product Name'],
+      ['3205 A', 'Angular Contact Ball Bearing'],
+    ]);
+
+    const activeUpload = await request(app)
+      .post('/upload')
+      .attach('file', activeBuf, {
+        filename: 'active_session.xlsx',
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+
+    expect(activeUpload.status).toBe(200);
+    expect(fs.existsSync(staleFile)).toBe(false);
+    expect(fs.existsSync(gitkeepFile)).toBe(true);
+    expect(
+      fs.readdirSync(tempUploadDir).some((name) => name.includes('active_session.xlsx'))
+    ).toBe(true);
+
+    await request(app).delete(`/upload/${activeUpload.body.file_id}`);
   });
 });
