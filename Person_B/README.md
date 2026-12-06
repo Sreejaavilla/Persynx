@@ -123,7 +123,7 @@ Verified and aligned the upload endpoints with Day 5 requirements:
 ---
 
 - **Upload registry (`uploadRegistry`):** In-memory for local remap/cleanup sessions; restarting the backend clears active `file_id` mappings, and stale files older than 1 hour are cleaned on startup / before uploads.
-- **Frontend Auth & Batch Integration (Day 6):** Completed the centralized API client (`frontend/src/lib/api.ts`), JWT session helper (`frontend/src/lib/auth.ts`), protected `/upload` + header Logout, `/login` calling Person A's `POST /api/v1/auth/login` (`accessToken`), full-dataset preview with Warning Text + `Adjust Mapping` + visible `DELETE` error handling, and Phase 2 batch & duplicate detection (`POST /api/v1/batches`, `GET /api/v1/batches/:id`) associating `EXACT`, `FUZZY` + score, `NONE`, and `PENDING` status by composite key (`frontend/src/lib/batch.ts`).
+- **Frontend Auth & Batch Integration (Day 6):** Completed the centralized API client (`frontend/src/lib/api.ts`), JWT session helper (`frontend/src/lib/auth.ts`), workflow controller (`frontend/src/lib/workflow.ts`), protected `/upload` + header Logout, `/login` calling Person A's `POST /api/v1/auth/login` (`accessToken`), full-dataset preview with Warning Text + multi-remap **Adjust Mapping** + visible `DELETE` error handling, and explicit-confirmation Phase 2 batch & duplicate detection (`POST /api/v1/batches`, `GET /api/v1/batches/:id`) triggered only via **Confirm & Create Batch** (with preview preservation/retry on failure) associating `EXACT`, `FUZZY` + score, `NONE`, and `PENDING` status by composite key (`frontend/src/lib/batch.ts`).
 
 ---
 
@@ -136,5 +136,5 @@ Verified and aligned the upload endpoints with Day 5 requirements:
 | Excel Parser (`excelParser.ts`) | **Completed** | 12/12 Excel tests pass; 24/24 ground-truth & 28/28 row accuracy on clean & messy Excel |
 | PDF Parser (`pdfParser.ts`) | **Completed (text-based PDFs)** | 8/8 PDF parser tests pass (**24/24** benchmark accuracy; both AutomationDirect PDFs pass). Scanned/image-only PDFs return `EmptyFileError`. |
 | Upload API & Magic-Byte Validation (`uploadRoutes.ts`, `upload.ts`) | **Completed (Day 5 + cleanup)** | **9/9** upload API tests pass (`400`/`413`/`415`/`422`, `.xls`, remap, `DELETE`->`404`, 1-hour cleanup, consistent preview) |
-| Frontend Workspace (`frontend/`) | **Completed (Day 6 Phases 1 & 2)** | **5/5** frontend Vitest tests pass; `/login`, protected `/upload`, preview/mapping/error states, and Person A batch/duplicate UI ready |
+| Frontend Workspace (`frontend/`) | **Completed (Day 6 Phases 1 & 2)** | **10/10** frontend Vitest tests pass; `/login`, protected `/upload`, preview/multi-remap/error states, explicit batch confirmation, and Person A duplicate UI ready |
 | Auth Backend, DB Persistence (`batch_items`), ERP Duplicate Checking | **Pending Branch Integration (Person A)** | Live on `origin/feature/person-a-auth-batches`; not yet merged into `feature/person-b` (requires PostgreSQL) |

@@ -16,9 +16,9 @@ Persynx is an application for importing industrial product catalogs and Bills of
   - Live `/login` authenticating via Person A's `POST /api/v1/auth/login` (`accessToken` + user session storage).
   - Centralized API client (`frontend/src/lib/api.ts`) & session helper (`frontend/src/lib/auth.ts`) injecting `Authorization: Bearer <accessToken>` and mapping all upload/auth/network errors.
   - Full-dataset preview table (Part Number, Product Name, Manufacturer, Size, Source Row, Row Status, Item Status, Duplicate Detection, Warning Text) with scrolling, pagination, and filters.
-  - Excel `422` column mapping panel + post-parse **Adjust Mapping** flow via `POST /upload/:fileId/remap` and visible `DELETE /upload/:fileId` error handling.
-  - Batch & duplicate integration (`POST /api/v1/batches`, `GET /api/v1/batches/:id`) associating `EXACT`, `FUZZY` (+ score), and `NONE` results and `PENDING` status by composite key (`partNumber` + `sourceRow`).
-- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/), [frontend/tests/](frontend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, 2 real-world AutomationDirect PDF samples, 31 backend Vitest tests, and 5 frontend Vitest tests.
+  - Excel `422` column mapping panel + post-parse **Adjust Mapping** flow via `POST /upload/:fileId/remap` (callable multiple times before confirmation) and visible `DELETE /upload/:fileId` error handling.
+  - Explicit-confirmation batch & duplicate integration (`POST /api/v1/batches`, `GET /api/v1/batches/:id`) triggered only when clicking **Confirm & Create Batch**, associating `EXACT`, `FUZZY` (+ score), and `NONE` results and `PENDING` status by composite key (`partNumber` + `sourceRow`).
+- **Verified benchmark dataset & test suite** ([benchmark/](benchmark/), [backend/tests/](backend/tests/), [frontend/tests/](frontend/tests/)): 24 official-catalog-verified industrial products (SKF, Festo, Siemens) plus 4 near-duplicate formatting variations across clean Excel, messy Excel, selectable 2-page PDF, and `ground_truth.json`, 2 real-world AutomationDirect PDF samples, 31 backend Vitest tests, and 10 frontend Vitest tests.
 
 ### Planned / Integration Status (Person A — Persistence, Auth & Deduplication)
 Person A's database, migrations, authentication routes (`/api/v1/auth/*`), and batch duplicate-checking routes (`/api/v1/batches/*`) live on `origin/feature/person-a-auth-batches` and require PostgreSQL; they are **not merged into `feature/person-b` yet**.
@@ -52,9 +52,10 @@ Persynx/
 │   ├── src/
 │   │   ├── app/              # /, /upload, /login
 │   │   ├── components/       # Header/Logout, FileDropzone, ColumnMappingPanel, ProductPreviewTable, WarningsAndErrorsPanel
-│   │   └── lib/              # api.ts (central client), auth.ts (token session), batch.ts (item association), types.ts
+│   │   └── lib/              # api.ts (central client), auth.ts (token session), batch.ts (item association), workflow.ts (explicit confirmation flow), types.ts
 │   └── tests/
-│       └── apiAndBatch.test.ts
+│       ├── apiAndBatch.test.ts
+│       └── uploadWorkflow.test.ts
 ├── types/
 │   └── parsed-item.ts        # Shared ParsedItem interface and ParsedItemSchema (@persynx/types)
 ├── docs/                     # Real-world PDF parser test notes
@@ -145,14 +146,17 @@ npm run start:frontend
 - **Logout** in the header clears stored session credentials and redirects to `/login`.
 
 ### 2. Upload, Manual Mapping & Preview (`/upload`)
-- Drag-and-drop or file picker uploads `.xlsx`, `.xls`, and `.pdf` (10 MB limit) to `POST /upload` with live XHR progress.
+- Upload and parsing happen first: drag-and-drop or file picker uploads `.xlsx`, `.xls`, and `.pdf` (10 MB limit) to `POST /upload` with live XHR progress and displays the parsed preview without creating any batch.
 - Displays mapped, human-readable errors for `NO_FILE`, `EMPTY_FILE`, `UNSUPPORTED_FILE_TYPE`, `INVALID_FILE_CONTENT`, `FILE_TOO_LARGE`, `MISSING_REQUIRED_COLUMNS`, `UPLOAD_NOT_FOUND`, and network failures.
-- When `POST /upload` returns HTTP `422 MISSING_REQUIRED_COLUMNS`, the mapping panel opens with pre-filled `mapping_suggestions` and sends user edits to `POST /upload/:fileId/remap` without re-uploading. An **Adjust Mapping** button is also available after successful Excel parses.
+- When `POST /upload` returns HTTP `422 MISSING_REQUIRED_COLUMNS`, the mapping panel opens with pre-filled `mapping_suggestions` and sends user edits to `POST /upload/:fileId/remap` without re-uploading. After successful Excel parsing, users can click **Adjust Mapping** and remap as many times as needed — remapping only updates the preview and never creates a batch.
 - **Parsed Product Preview** shows all parsed rows (scrollable + configurable `All / 25 / 50` view), Total / Valid / Invalid / Duplicate counts above the table, status text badges, and inline `Warning Text`.
 - **Clear Upload** calls `DELETE /upload/:fileId`, surfaces server deletion errors visibly if the request fails, and clears preview state once deleted.
 
 ### 3. Batch Creation & Duplicate Detection Integration (Phase 2)
-- After parsing succeeds (with `items.length > 0`), the frontend calls `POST /api/v1/batches` with `{ filename, items }` (plus an `Idempotency-Key` UUID header), stores the returned `batch.id`, and retrieves persisted batch details from `GET /api/v1/batches/:id`.
+- Batch creation does **not** run automatically during upload, parsing, preview rendering, page reload, or column remapping.
+- Only after the user reviews the final parsed data/mapping and explicitly clicks **Confirm & Create Batch** (`frontend/src/lib/workflow.ts`) does the frontend call `POST /api/v1/batches` with `{ filename, items }` (plus an `Idempotency-Key` UUID header), store `batch.id`, and retrieve persisted details from `GET /api/v1/batches/:id`.
+- A synchronous single-flight lock + disabled loading state prevent accidental repeated batch creation from double-clicks, and mapping changes are locked once the batch is persisted.
+- If batch creation fails, the parsed preview remains available with a readable error alert and a **Retry Create Batch** button (reusing the same `Idempotency-Key` for the confirmed data).
 - Returned `BatchItemRecord` entries are matched back to preview rows by composite keys (`(part_number, source_row, product_name)` -> `(part_number, source_row)` -> `(part_number, product_name)`) in `frontend/src/lib/batch.ts` without assuming array ordering.
 - Each synced row displays its processing `Item Status` (`PENDING` on creation) separately from `Duplicate Detection` (`EXACT`, `FUZZY` with percentage score, or `NONE`) and the matched ERP identifier/product details.
 
@@ -318,8 +322,8 @@ npm run typecheck --workspace=frontend
 npm run measure:accuracy
 ```
 
-**Latest `npm test` status (`31 passed, 0 failed` across 31 backend tests; `5 passed, 0 failed` on frontend tests):**
-- **Frontend Auth, Client & Batch (`frontend/tests/apiAndBatch.test.ts`)**: **5/5 passed** (JWT expiration & clearing, `POST /api/v1/auth/login` + `401` handling, `Authorization: Bearer` injection + `401` session reset/redirect, `DELETE`/remap error formatting across all 7 error codes, and composite-key batch association).
+**Latest `npm test` status (`31 passed, 0 failed` across 31 backend tests; `10 passed, 0 failed` across 10 frontend tests):**
+- **Frontend Auth, Client, Batch & Workflow (`frontend/tests/apiAndBatch.test.ts`, `frontend/tests/uploadWorkflow.test.ts`)**: **10/10 passed** (JWT expiration & clearing, `POST /api/v1/auth/login` + `401` handling, `Authorization: Bearer` injection + `401` session reset/redirect, `DELETE`/remap error formatting across all 7 error codes, composite-key batch association, explicit-confirmation-only batch creation, multi-remap without creating batches, double-click prevention, failure preview preservation/retry, and PDF flow).
 - **Excel Parser (`backend/tests/parsers.test.ts`)**: **12/12 passed** (messy & clean benchmarks, `.xls` BIFF8, blank rows, empty optional fields, duplicate warnings, empty/malformed files, missing/row-21+ headers, alternate aliases, numeric cells, space collapsing, part-number preservation, missing `part_number` warnings, and `readSheet`/`detectHeaderRow`/`mapColumns`/`cleanRow` helpers).
 - **PDF Parser (`backend/tests/parsers.test.ts`)**: **8/8 passed** (generated benchmark PDF `28/28` with page numbers & Zod validation, both real-world AutomationDirect PDFs tested for parsing and no fabricated fields, pipe/multi-space splitting, 3-column rows, space/comma SKUs, wrapped continuation merging, page/line invalid-row warnings, and empty/malformed PDFs).
 - **Zod Validation (`backend/tests/parsers.test.ts`)**: **2/2 passed**.

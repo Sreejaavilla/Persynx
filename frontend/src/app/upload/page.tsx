@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
@@ -9,57 +9,27 @@ import {
   Database,
   Loader2,
   RotateCcw,
+  ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import type {
-  AuthUser,
-  BatchRecord,
-  ManualColumnMapping,
-  MappingSuggestions,
-  UploadResponse,
-} from '@/lib/types';
+import type { AuthUser } from '@/lib/types';
 import { AppHeader } from '@/components/AppHeader';
 import { ColumnMappingPanel } from '@/components/ColumnMappingPanel';
 import { FileDropzone } from '@/components/FileDropzone';
 import { ProductPreviewTable } from '@/components/ProductPreviewTable';
 import { WarningsAndErrorsPanel } from '@/components/WarningsAndErrorsPanel';
-import {
-  AUTH_API_BASE_URL,
-  ApiRequestError,
-  clearUploadedFile,
-  createBatch,
-  fetchCurrentUser,
-  formatUploadErrorMessage,
-  getBatchById,
-  remapUploadedFile,
-  uploadDocumentWithProgress,
-} from '@/lib/api';
+import { AUTH_API_BASE_URL, ApiRequestError, fetchCurrentUser } from '@/lib/api';
 import {
   clearAuthSession,
   getStoredAccessToken,
   getStoredUser,
   isTokenExpired,
 } from '@/lib/auth';
-
-function extractInitialMapping(
-  suggestions?: MappingSuggestions | Record<string, unknown>
-): ManualColumnMapping {
-  if (!suggestions) return {};
-  const s = suggestions as Partial<MappingSuggestions>;
-  return {
-    part_number: s.part_number?.suggested_column ?? undefined,
-    product_name: s.product_name?.suggested_column ?? undefined,
-    manufacturer: s.manufacturer?.suggested_column ?? undefined,
-    size: s.size?.suggested_column ?? undefined,
-  };
-}
-
-function generateIdempotencyKey(): string | undefined {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return undefined;
-}
+import {
+  createInitialUploadWorkflowState,
+  createUploadWorkflowController,
+  type UploadWorkflowState,
+} from '@/lib/workflow';
 
 export default function UploadWorkspacePage() {
   const router = useRouter();
@@ -68,31 +38,19 @@ export default function UploadWorkspacePage() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [isRemapping, setIsRemapping] = useState(false);
-  const [isClearing, setIsClearing] = useState(false);
-  const [isSyncingBatch, setIsSyncingBatch] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [workflow, setWorkflow] = useState<UploadWorkflowState>(
+    createInitialUploadWorkflowState
+  );
+  const controllerRef = useRef<ReturnType<typeof createUploadWorkflowController> | null>(null);
 
-  const [uploadResult, setUploadResult] = useState<UploadResponse | null>(null);
-  const [batchId, setBatchId] = useState<string | null>(null);
-  const [batchData, setBatchData] = useState<BatchRecord | null>(null);
-  const [batchError, setBatchError] = useState<string | null>(null);
-
-  const [pendingRemapFileId, setPendingRemapFileId] = useState<string | null>(null);
-  const [availableColumns, setAvailableColumns] = useState<string[]>([]);
-  const [mappingSuggestions, setMappingSuggestions] = useState<
-    MappingSuggestions | Record<string, unknown>
-  >({});
-  const [detectedHeaderRow, setDetectedHeaderRow] = useState<number | null>(null);
-  const [missingFields, setMissingFields] = useState<string[]>([]);
-  const [manualMapping, setManualMapping] = useState<ManualColumnMapping>({});
-  const [showMappingPanel, setShowMappingPanel] = useState(false);
-
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [mappingError, setMappingError] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const getController = () => {
+    if (!controllerRef.current) {
+      controllerRef.current = createUploadWorkflowController((nextState) => {
+        setWorkflow(nextState);
+      });
+    }
+    return controllerRef.current;
+  };
 
   useEffect(() => {
     const rawToken = getStoredAccessToken();
@@ -137,211 +95,6 @@ export default function UploadWorkspacePage() {
     };
   }, [router]);
 
-  const resetLocalWorkspaceState = () => {
-    setSelectedFile(null);
-    setUploadResult(null);
-    setBatchId(null);
-    setBatchData(null);
-    setBatchError(null);
-    setPendingRemapFileId(null);
-    setAvailableColumns([]);
-    setMappingSuggestions({});
-    setDetectedHeaderRow(null);
-    setMissingFields([]);
-    setManualMapping({});
-    setShowMappingPanel(false);
-    setUploadError(null);
-    setMappingError(null);
-    setDeleteError(null);
-    setProgress(0);
-  };
-
-  const syncBatchFromParsedResult = async (parsed: UploadResponse) => {
-    setBatchId(null);
-    setBatchData(null);
-    setBatchError(null);
-
-    if (parsed.items.length === 0) {
-      return;
-    }
-
-    setIsSyncingBatch(true);
-    try {
-      const idempotencyKey = generateIdempotencyKey();
-      const created = await createBatch(
-        {
-          filename: parsed.filename,
-          items: parsed.items,
-        },
-        idempotencyKey
-      );
-
-      const createdId = created.batch.id;
-      setBatchId(createdId);
-
-      // Retrieve persisted batch record via GET /api/v1/batches/:id
-      const fetched = await getBatchById(createdId);
-      setBatchData(fetched.batch);
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        if (err.status === 401) {
-          return;
-        }
-        if (err.isNetworkError || err.status === 0) {
-          setBatchError(
-            `Batch sync unavailable: could not reach Person A's batch API at ${AUTH_API_BASE_URL}/api/v1/batches. Showing local parser results only.`
-          );
-        } else if (err.status === 404) {
-          setBatchError(
-            `Batch endpoint /api/v1/batches is not available on ${AUTH_API_BASE_URL} (HTTP 404). Showing local parser results without duplicate detection.`
-          );
-        } else {
-          setBatchError(`Batch creation/lookup failed: ${err.message}`);
-        }
-      } else {
-        setBatchError('Unexpected error while creating batch with Person A backend.');
-      }
-    } finally {
-      setIsSyncingBatch(false);
-    }
-  };
-
-  const runUpload = async (file: File, mappingOverride?: ManualColumnMapping) => {
-    setSelectedFile(file);
-    setIsUploading(true);
-    setProgress(0);
-    setUploadError(null);
-    setMappingError(null);
-    setDeleteError(null);
-    setBatchError(null);
-    setBatchId(null);
-    setBatchData(null);
-    setUploadResult(null);
-    setShowMappingPanel(false);
-    setMissingFields([]);
-
-    try {
-      const response = await uploadDocumentWithProgress({
-        file,
-        columnMapping: mappingOverride,
-        onProgress: setProgress,
-      });
-
-      setUploadResult(response);
-      setPendingRemapFileId(response.file_id ?? null);
-      setAvailableColumns(response.available_columns ?? []);
-      setMappingSuggestions(response.mapping_suggestions ?? {});
-      setDetectedHeaderRow(response.detected_header_row ?? null);
-      setManualMapping(extractInitialMapping(response.mapping_suggestions));
-      setShowMappingPanel(false);
-
-      await syncBatchFromParsedResult(response);
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        if (err.status === 401) {
-          return;
-        }
-        if (err.status === 422 && err.payload?.available_columns && err.payload.file_id) {
-          setPendingRemapFileId(err.payload.file_id);
-          setAvailableColumns(err.payload.available_columns);
-          setMappingSuggestions(err.payload.mapping_suggestions ?? {});
-          setDetectedHeaderRow(err.payload.detected_header_row ?? null);
-          setMissingFields(err.payload.missing_fields ?? ['part_number', 'product_name']);
-          setManualMapping(extractInitialMapping(err.payload.mapping_suggestions));
-          setShowMappingPanel(true);
-          setMappingError(formatUploadErrorMessage(err));
-        } else {
-          setPendingRemapFileId(null);
-          setAvailableColumns([]);
-          setMappingSuggestions({});
-          setDetectedHeaderRow(null);
-          setShowMappingPanel(false);
-          setUploadError(formatUploadErrorMessage(err));
-        }
-      } else {
-        setUploadError('An unexpected error occurred while uploading the file.');
-      }
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const handleApplyMapping = async () => {
-    const fileId = uploadResult?.file_id ?? pendingRemapFileId;
-    if (!fileId) {
-      setMappingError('No active uploaded file session was found. Re-upload the spreadsheet first.');
-      return;
-    }
-
-    setIsRemapping(true);
-    setMappingError(null);
-    setUploadError(null);
-    setDeleteError(null);
-
-    try {
-      const response = await remapUploadedFile({
-        fileId,
-        columnMapping: manualMapping,
-      });
-      setUploadResult(response);
-      setPendingRemapFileId(response.file_id ?? fileId);
-      setAvailableColumns(response.available_columns ?? availableColumns);
-      setMappingSuggestions(response.mapping_suggestions ?? mappingSuggestions);
-      setDetectedHeaderRow(response.detected_header_row ?? detectedHeaderRow);
-      setMissingFields([]);
-      setShowMappingPanel(false);
-
-      await syncBatchFromParsedResult(response);
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        if (err.status === 401) {
-          return;
-        }
-        if (err.payload?.available_columns) {
-          setAvailableColumns(err.payload.available_columns);
-        }
-        if (err.payload?.mapping_suggestions) {
-          setMappingSuggestions(err.payload.mapping_suggestions);
-        }
-        if (err.payload?.missing_fields) {
-          setMissingFields(err.payload.missing_fields);
-        }
-        setMappingError(formatUploadErrorMessage(err));
-      } else {
-        setMappingError('Failed to apply manual column mapping.');
-      }
-    } finally {
-      setIsRemapping(false);
-    }
-  };
-
-  const handleClear = async () => {
-    const fileId = uploadResult?.file_id ?? pendingRemapFileId;
-    setDeleteError(null);
-
-    if (!fileId) {
-      resetLocalWorkspaceState();
-      return;
-    }
-
-    setIsClearing(true);
-    try {
-      await clearUploadedFile(fileId);
-      resetLocalWorkspaceState();
-    } catch (err) {
-      setDeleteError(
-        `Failed to delete uploaded file on the server: ${formatUploadErrorMessage(err)}`
-      );
-    } finally {
-      setIsClearing(false);
-    }
-  };
-
-  const handleRetry = () => {
-    if (!selectedFile) return;
-    runUpload(selectedFile);
-  };
-
   if (!authChecked) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-100 px-4 text-slate-700">
@@ -350,6 +103,37 @@ export default function UploadWorkspacePage() {
       </div>
     );
   }
+
+  const {
+    selectedFile,
+    isUploading,
+    isRemapping,
+    isClearing,
+    isSyncingBatch,
+    progress,
+    uploadResult,
+    batchId,
+    batchData,
+    batchError,
+    availableColumns,
+    mappingSuggestions,
+    detectedHeaderRow,
+    missingFields,
+    manualMapping,
+    showMappingPanel,
+    uploadError,
+    mappingError,
+    deleteError,
+  } = workflow;
+
+  const canConfirmBatch =
+    Boolean(uploadResult) &&
+    (uploadResult?.items.length ?? 0) > 0 &&
+    !batchData &&
+    !isSyncingBatch &&
+    !isUploading &&
+    !isRemapping &&
+    !isClearing;
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-100">
@@ -368,27 +152,74 @@ export default function UploadWorkspacePage() {
               Catalog &amp; BOM Ingestion Workspace
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Upload Excel or PDF product sheets (up to 10 MB), verify Zod validation, and run
-              ERP batch persistence &amp; duplicate detection.
+              Upload Excel or PDF product sheets (up to 10 MB), review and adjust mappings if
+              needed, then confirm once to create the ERP batch and run duplicate detection.
             </p>
           </div>
 
-          {uploadResult?.file_type === 'excel' && availableColumns.length > 0 && !showMappingPanel && (
-            <button
-              type="button"
-              onClick={() => setShowMappingPanel(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-            >
-              <Columns3 className="h-4 w-4 text-sky-600" />
-              Adjust Mapping
-            </button>
-          )}
+          {uploadResult?.file_type === 'excel' &&
+            availableColumns.length > 0 &&
+            !showMappingPanel &&
+            !batchData && (
+              <button
+                type="button"
+                disabled={isSyncingBatch || isRemapping || isUploading || isClearing}
+                onClick={() => getController().setShowMappingPanel(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Columns3 className="h-4 w-4 text-sky-600" />
+                Adjust Mapping
+              </button>
+            )}
         </div>
 
         {authNotice && (
           <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
             <span>{authNotice}</span>
+          </div>
+        )}
+
+        {uploadResult && !batchData && (
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-sky-200 bg-white px-5 py-4 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700 ring-1 ring-sky-200">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Review Parsed Preview &amp; Confirm Batch
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {uploadResult.items.length === 0
+                    ? 'No valid parsed items are available to submit as a batch.'
+                    : uploadResult.file_type === 'excel'
+                      ? 'Adjust Excel column mappings as needed above. No batch is created in the database until you confirm below.'
+                      : 'Review all parsed PDF rows below. Click Confirm & Create Batch once you are ready to persist and run ERP duplicate detection.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={!canConfirmBatch}
+              onClick={() => {
+                void getController().confirmBatch();
+              }}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSyncingBatch ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+                  Creating Batch...
+                </>
+              ) : (
+                <>
+                  <Database className="h-4 w-4 text-sky-400" />
+                  Confirm &amp; Create Batch
+                </>
+              )}
+            </button>
           </div>
         )}
 
@@ -425,7 +256,7 @@ export default function UploadWorkspacePage() {
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <div>
-                <p className="font-semibold">Batch Sync &amp; Duplicate Detection Notice</p>
+                <p className="font-semibold">Batch Creation Error</p>
                 <p className="mt-0.5 text-amber-900">{batchError}</p>
                 {batchId && (
                   <p className="mt-0.5 font-mono-code text-[11px] text-amber-800">
@@ -434,15 +265,17 @@ export default function UploadWorkspacePage() {
                 )}
               </div>
             </div>
-            {uploadResult && uploadResult.items.length > 0 && (
+            {uploadResult && uploadResult.items.length > 0 && !batchData && (
               <button
                 type="button"
                 disabled={isSyncingBatch}
-                onClick={() => syncBatchFromParsedResult(uploadResult)}
+                onClick={() => {
+                  void getController().confirmBatch();
+                }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Retry Batch Sync
+                Retry Create Batch
               </button>
             )}
           </div>
@@ -462,7 +295,7 @@ export default function UploadWorkspacePage() {
             </div>
             <button
               type="button"
-              onClick={resetLocalWorkspaceState}
+              onClick={() => getController().resetLocalWorkspaceState()}
               className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
             >
               Dismiss Locally
@@ -532,9 +365,15 @@ export default function UploadWorkspacePage() {
           progress={progress}
           hasResult={Boolean(uploadResult)}
           hasError={Boolean(uploadError || mappingError || deleteError)}
-          onFileSelected={(file) => runUpload(file)}
-          onRetry={handleRetry}
-          onClear={handleClear}
+          onFileSelected={(file) => {
+            void getController().runUpload(file);
+          }}
+          onRetry={() => {
+            void getController().retryUpload();
+          }}
+          onClear={() => {
+            void getController().clearUpload();
+          }}
         />
 
         <WarningsAndErrorsPanel
@@ -543,7 +382,7 @@ export default function UploadWorkspacePage() {
           fatalError={uploadError}
         />
 
-        {showMappingPanel && availableColumns.length > 0 && (
+        {showMappingPanel && availableColumns.length > 0 && !batchData && (
           <ColumnMappingPanel
             availableColumns={availableColumns}
             mappingSuggestions={mappingSuggestions}
@@ -552,9 +391,11 @@ export default function UploadWorkspacePage() {
             mappingError={mappingError}
             value={manualMapping}
             isApplying={isRemapping}
-            onChange={setManualMapping}
-            onApply={handleApplyMapping}
-            onCancel={uploadResult ? () => setShowMappingPanel(false) : undefined}
+            onChange={(next) => getController().setManualMapping(next)}
+            onApply={() => {
+              void getController().applyMapping();
+            }}
+            onCancel={uploadResult ? () => getController().setShowMappingPanel(false) : undefined}
           />
         )}
 
