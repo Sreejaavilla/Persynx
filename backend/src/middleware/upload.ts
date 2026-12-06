@@ -63,10 +63,11 @@ export function sanitizeOriginalFilename(rawName: string): {
   baseName: string;
   extension: string;
   cleanFilename: string;
+  originalFilename: string;
 } {
   // Strip any directory traversal components and null bytes
   const withoutNulls = rawName.replace(/\0/g, '');
-  const baseOnly = path.basename(withoutNulls.replace(/\\/g, '/'));
+  const baseOnly = path.basename(withoutNulls.replace(/\\/g, '/')).trim();
   const ext = path.extname(baseOnly).toLowerCase();
   const rawBase = path.basename(baseOnly, ext);
   const safeBase =
@@ -80,6 +81,7 @@ export function sanitizeOriginalFilename(rawName: string): {
     baseName: safeBase,
     extension: ext,
     cleanFilename: `${safeBase}${ext}`,
+    originalFilename: baseOnly || `${safeBase}${ext}`,
   };
 }
 
@@ -182,7 +184,7 @@ export function createUploadMiddleware(options?: {
           new UploadValidationError(
             'UNSUPPORTED_FILE_TYPE',
             `Unsupported file extension "${extension || 'none'}". Only .xlsx, .xls, and .pdf files are supported.`,
-            400
+            415
           )
         );
         return;
@@ -195,7 +197,7 @@ export function createUploadMiddleware(options?: {
           new UploadValidationError(
             'INVALID_MIME_TYPE',
             `MIME type "${file.mimetype}" is not valid for ${typedExt} files.`,
-            400
+            415
           )
         );
         return;

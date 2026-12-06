@@ -28,6 +28,65 @@ export interface UploadRouterOptions {
   maxFileSizeBytes?: number;
 }
 
+const PREVIEW_LIMIT = 10;
+
+function computeMissingRequiredFields(err: MissingColumnsError): string[] {
+  const missing: string[] = [];
+  if (!err.mapping_suggestions.part_number?.suggested_column) {
+    missing.push('part_number');
+  }
+  if (!err.mapping_suggestions.product_name?.suggested_column) {
+    missing.push('product_name');
+  }
+  return missing.length > 0 ? missing : ['part_number', 'product_name'];
+}
+
+function buildUploadResponse(params: {
+  fileId: string;
+  originalFileName: string;
+  parseResult: ParseResult;
+}): UploadResponse {
+  const { fileId, originalFileName, parseResult } = params;
+  return {
+    success: true,
+    file_id: fileId,
+    filename: originalFileName,
+    file_type: parseResult.file_type,
+    total_items: parseResult.total_items,
+    valid_items: parseResult.valid_items,
+    invalid_items: parseResult.invalid_items,
+    items: parseResult.items,
+    preview: parseResult.items.slice(0, PREVIEW_LIMIT),
+    preview_rows: parseResult.preview_rows,
+    mapping_suggestions: parseResult.mapping_suggestions,
+    available_columns: parseResult.available_columns,
+    detected_header_row: parseResult.detected_header_row,
+    warnings: parseResult.warnings,
+    validation_errors: parseResult.validation_errors,
+  };
+}
+
+function buildMissingColumnsPayload(params: {
+  err: MissingColumnsError;
+  fileId: string;
+  originalFileName: string;
+  fileType: 'excel' | 'pdf';
+}) {
+  const { err, fileId, originalFileName, fileType } = params;
+  return {
+    success: false,
+    code: err.code,
+    message: err.message,
+    file_id: fileId,
+    filename: originalFileName,
+    file_type: fileType,
+    available_columns: err.available_columns,
+    mapping_suggestions: err.mapping_suggestions,
+    missing_fields: computeMissingRequiredFields(err),
+    detected_header_row: err.detected_header_row,
+  };
+}
+
 function parseManualMappingInput(raw: unknown): ManualColumnMapping | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;
 
@@ -112,7 +171,7 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
       return;
     }
 
-    const { cleanFilename, extension } = sanitizeOriginalFilename(
+    const { originalFilename: originalMetaName, extension } = sanitizeOriginalFilename(
       uploadedFile.originalname || uploadedFile.filename
     );
     const typedExt = extension as SupportedFileExtension;
@@ -159,24 +218,21 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
             fileId,
             storedPath: uploadedFile.path,
             storedFilename: uploadedFile.filename,
-            originalFilename: cleanFilename,
+            originalFilename: originalMetaName,
             extension: typedExt,
             fileType,
             sizeBytes: uploadedFile.size,
             createdAt: Date.now(),
           });
 
-          res.status(err.statusCode).json({
-            success: false,
-            code: err.code,
-            message: err.message,
-            file_id: fileId,
-            filename: cleanFilename,
-            file_type: fileType,
-            available_columns: err.available_columns,
-            mapping_suggestions: err.mapping_suggestions,
-            detected_header_row: err.detected_header_row,
-          });
+          res.status(err.statusCode).json(
+            buildMissingColumnsPayload({
+              err,
+              fileId,
+              originalFileName: originalMetaName,
+              fileType,
+            })
+          );
           return;
         }
         throw err;
@@ -186,29 +242,18 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         fileId,
         storedPath: uploadedFile.path,
         storedFilename: uploadedFile.filename,
-        originalFilename: cleanFilename,
+        originalFilename: originalMetaName,
         extension: typedExt,
         fileType,
         sizeBytes: uploadedFile.size,
         createdAt: Date.now(),
       });
 
-      const responseBody: UploadResponse = {
-        success: true,
-        file_id: fileId,
-        filename: cleanFilename,
-        file_type: parseResult.file_type,
-        total_items: parseResult.total_items,
-        valid_items: parseResult.valid_items,
-        invalid_items: parseResult.invalid_items,
-        items: parseResult.items,
-        preview_rows: parseResult.preview_rows,
-        mapping_suggestions: parseResult.mapping_suggestions,
-        available_columns: parseResult.available_columns,
-        detected_header_row: parseResult.detected_header_row,
-        warnings: parseResult.warnings,
-        validation_errors: parseResult.validation_errors,
-      };
+      const responseBody = buildUploadResponse({
+        fileId,
+        originalFileName: originalMetaName,
+        parseResult,
+      });
 
       res.status(200).json(responseBody);
     } catch (err) {
@@ -264,37 +309,23 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         sheetName,
       });
 
-      const responseBody: UploadResponse = {
-        success: true,
-        file_id: record.fileId,
-        filename: record.originalFilename,
-        file_type: parseResult.file_type,
-        total_items: parseResult.total_items,
-        valid_items: parseResult.valid_items,
-        invalid_items: parseResult.invalid_items,
-        items: parseResult.items,
-        preview_rows: parseResult.preview_rows,
-        mapping_suggestions: parseResult.mapping_suggestions,
-        available_columns: parseResult.available_columns,
-        detected_header_row: parseResult.detected_header_row,
-        warnings: parseResult.warnings,
-        validation_errors: parseResult.validation_errors,
-      };
+      const responseBody = buildUploadResponse({
+        fileId: record.fileId,
+        originalFileName: record.originalFilename,
+        parseResult,
+      });
 
       res.status(200).json(responseBody);
     } catch (err) {
       if (err instanceof MissingColumnsError) {
-        res.status(err.statusCode).json({
-          success: false,
-          code: err.code,
-          message: err.message,
-          file_id: record.fileId,
-          filename: record.originalFilename,
-          file_type: 'excel',
-          available_columns: err.available_columns,
-          mapping_suggestions: err.mapping_suggestions,
-          detected_header_row: err.detected_header_row,
-        });
+        res.status(err.statusCode).json(
+          buildMissingColumnsPayload({
+            err,
+            fileId: record.fileId,
+            originalFileName: record.originalFilename,
+            fileType: 'excel',
+          })
+        );
         return;
       }
 

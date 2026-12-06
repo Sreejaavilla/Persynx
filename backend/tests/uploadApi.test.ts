@@ -35,7 +35,7 @@ describe('File Upload API', () => {
     fs.rmSync(tempUploadDir, { recursive: true, force: true });
   });
 
-  it('POST /upload parses clean Excel benchmark and returns expected JSON contract', async () => {
+  it('POST /upload parses clean Excel benchmark and returns expected JSON contract and Day 5 preview fields', async () => {
     const res = await request(app)
       .post('/upload')
       .attach('file', path.join(BENCHMARK_DIR, 'benchmark_products.xlsx'));
@@ -47,26 +47,64 @@ describe('File Upload API', () => {
     expect(res.body.total_items).toBe(28);
     expect(res.body.valid_items).toBe(28);
     expect(res.body.items).toHaveLength(28);
+    expect(res.body.preview).toHaveLength(10);
+    expect(res.body.preview).toEqual(res.body.items.slice(0, 10));
+    expect(res.body.preview_rows).toHaveLength(28);
+    expect(res.body.detected_header_row).toBe(1);
     expect(res.body.mapping_suggestions.part_number.suggested_column).toBe('Part Number');
+    expect(Array.isArray(res.body.warnings)).toBe(true);
     expect(res.body.file_id).toBeTruthy();
+
+    // Ensure removed duplicate camelCase aliases are not emitted
+    for (const removedKey of ['originalFileName', 'fileType', 'totalItems', 'mappingSuggestion']) {
+      expect(Object.hasOwn(res.body, removedKey)).toBe(false);
+    }
 
     const clearRes = await request(app).delete(`/upload/${res.body.file_id}`);
     expect(clearRes.status).toBe(200);
     expect(clearRes.body.cleared).toBe(true);
   });
 
-  it('POST /upload parses benchmark PDF', async () => {
-    const res = await request(app)
+  it('POST /upload parses benchmark PDF and returns consistent ParsedItem shape with Excel', async () => {
+    const excelRes = await request(app)
+      .post('/upload')
+      .attach('file', path.join(BENCHMARK_DIR, 'benchmark_products.xlsx'));
+    const pdfRes = await request(app)
       .post('/upload')
       .attach('file', path.join(BENCHMARK_DIR, 'benchmark_products.pdf'));
 
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.file_type).toBe('pdf');
-    expect(res.body.total_items).toBe(28);
-    expect(res.body.valid_items).toBe(28);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.body.success).toBe(true);
+    expect(pdfRes.body.file_type).toBe('pdf');
+    expect(pdfRes.body.filename).toBe('benchmark_products.pdf');
+    expect(pdfRes.body.total_items).toBe(28);
+    expect(pdfRes.body.valid_items).toBe(28);
+    expect(pdfRes.body.preview).toHaveLength(10);
+    expect(pdfRes.body.preview).toEqual(pdfRes.body.items.slice(0, 10));
+    expect(pdfRes.body.preview_rows).toHaveLength(28);
+    expect(pdfRes.body.mapping_suggestions).toEqual({});
 
-    await request(app).delete(`/upload/${res.body.file_id}`);
+    // Verify identical ParsedItem keys and consistent snake_case response properties between Excel & PDF
+    const contractKeys = [
+      'items',
+      'preview',
+      'preview_rows',
+      'total_items',
+      'warnings',
+      'file_type',
+      'filename',
+      'mapping_suggestions',
+    ];
+    for (const key of contractKeys) {
+      expect(Object.hasOwn(excelRes.body, key)).toBe(true);
+      expect(Object.hasOwn(pdfRes.body, key)).toBe(true);
+    }
+    expect(Object.keys(excelRes.body.items[0]).sort()).toEqual(
+      Object.keys(pdfRes.body.items[0]).sort()
+    );
+
+    await request(app).delete(`/upload/${excelRes.body.file_id}`);
+    await request(app).delete(`/upload/${pdfRes.body.file_id}`);
   });
 
   it('POST /upload prevents unsafe path traversal and generates unique filenames', async () => {
@@ -106,6 +144,9 @@ describe('File Upload API', () => {
     expect(initialRes.status).toBe(422);
     expect(initialRes.body.code).toBe('MISSING_REQUIRED_COLUMNS');
     expect(initialRes.body.available_columns).toEqual(['Code_X', 'Title_Y', 'Maker_Z']);
+    expect(initialRes.body.missing_fields).toEqual(['part_number']);
+    expect(initialRes.body.detected_header_row).toBe(1);
+    expect(initialRes.body.mapping_suggestions).toBeDefined();
     expect(initialRes.body.file_id).toBeTruthy();
 
     const remapRes = await request(app)
@@ -120,6 +161,9 @@ describe('File Upload API', () => {
 
     expect(remapRes.status).toBe(200);
     expect(remapRes.body.valid_items).toBe(1);
+    expect(remapRes.body.total_items).toBe(1);
+    expect(remapRes.body.preview).toHaveLength(1);
+    expect(remapRes.body.filename).toBe('unmapped.xlsx');
     expect(remapRes.body.items[0]).toMatchObject({
       part_number: 'LC1D25M7',
       product_name: 'TeSys D Contactor',
@@ -129,7 +173,7 @@ describe('File Upload API', () => {
     await request(app).delete(`/upload/${initialRes.body.file_id}`);
   });
 
-  it('rejects wrong file formats and spoofed magic bytes with 400 and cleans up temp file', async () => {
+  it('rejects wrong file types/MIME with 415 and spoofed magic bytes with 400 and cleans up temp file', async () => {
     const beforeCount = fs.readdirSync(tempUploadDir).length;
 
     const txtRes = await request(app)
@@ -138,8 +182,17 @@ describe('File Upload API', () => {
         filename: 'notes.txt',
         contentType: 'text/plain',
       });
-    expect(txtRes.status).toBe(400);
+    expect(txtRes.status).toBe(415);
     expect(txtRes.body.code).toBe('UNSUPPORTED_FILE_TYPE');
+
+    const badMimeRes = await request(app)
+      .post('/upload')
+      .attach('file', Buffer.from('PK\x03\x04fake'), {
+        filename: 'wrong_mime.xlsx',
+        contentType: 'text/plain',
+      });
+    expect(badMimeRes.status).toBe(415);
+    expect(badMimeRes.body.code).toBe('INVALID_MIME_TYPE');
 
     const spoofedRes = await request(app)
       .post('/upload')
@@ -154,7 +207,11 @@ describe('File Upload API', () => {
     expect(afterCount).toBe(beforeCount);
   });
 
-  it('rejects empty 0-byte uploads and oversized files (413)', async () => {
+  it('rejects missing file (400), empty 0-byte uploads (400), and oversized files (413)', async () => {
+    const missingRes = await request(app).post('/upload');
+    expect(missingRes.status).toBe(400);
+    expect(missingRes.body.code).toBe('NO_FILE');
+
     const emptyRes = await request(app)
       .post('/upload')
       .attach('file', Buffer.alloc(0), {

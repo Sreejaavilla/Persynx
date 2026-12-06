@@ -1,4 +1,4 @@
-# Person B — Task & Progress Report (Days 1–4)
+# Person B — Task & Progress Report (Days 1–5)
 
 - **Branch:** `feature/person-b`
 - **Repository:** `C:\Persynix\2\Persynx`
@@ -153,3 +153,43 @@
 - **Scanned / image-only PDFs:** No OCR is performed; PDFs without an embedded text layer throw `EmptyFileError` clearly rather than guessing.
 - **Complex datasheet tables:** Multi-column numeric pinout/compatibility tables in real-world datasheets can still produce partial/uncertain rows (flagged with `PDF_LOW_CONFIDENCE_MANUFACTURER` / `PDF_UNCERTAIN_RECORD`).
 - **Person A integration & GitHub PR:** Database persistence (`batch_items`), authentication backend, ERP duplicate checking, and reconciling `feature/person-b` with `origin/main` before opening a new PR remain pending.
+
+
+---
+
+## Day 5 — Upload API Implementation
+
+### Planned Tasks
+- Verify and refine Multer single-file upload, 10 MB limit, and `.xlsx`/`.xls`/`.pdf` extension, MIME, and magic-byte validation (`400`, `413`, `415`).
+- Preserve original filename as metadata while using safe generated filenames inside `/uploads`.
+- Return detected header row, suggested mappings, and missing required fields on `422`, and support manual remapping.
+- Return consistent `snake_case` Day 5 preview response (`items`, `preview` first 10 items, `preview_rows`, `total_items`, `warnings`, `file_type`, `filename`, `mapping_suggestions`) with identical `ParsedItem` shape for Excel and PDF and optional Person A duplicate-checker readiness fields (`duplicate_flag`, `matched_erp_id`, `match_score`).
+- Expand upload API tests and update documentation after verification.
+
+### Actual Work Completed
+- Updated `backend/src/middleware/upload.ts`:
+  - Changed unsupported extension (`UNSUPPORTED_FILE_TYPE`) and invalid MIME (`INVALID_MIME_TYPE`) rejections to HTTP `415`.
+  - Updated `sanitizeOriginalFilename()` to return both sanitized disk `cleanFilename` and safe basename `originalFilename` metadata.
+- Updated `backend/src/parsers/types.ts`:
+  - Added optional Person A integration-readiness fields (`duplicate_flag?`, `matched_erp_id?`, `match_score?`) on `PreviewItemRow` (left unset during Day 5).
+  - Kept the unified `snake_case` `UploadResponse` contract (`filename`, `file_type`, `total_items`, `mapping_suggestions`, `preview_rows`) and added `preview` (first 10 `ParsedItem` objects), removing redundant `camelCase` duplicate aliases to stay 100% compatible with `frontend/` and `@persynx/types`.
+- Updated `backend/src/routes/uploadRoutes.ts`:
+  - Added `buildUploadResponse()` and `buildMissingColumnsPayload()` shared helpers for `POST /upload` and `POST /upload/:fileId/remap`.
+  - Added `missing_fields` computation on `422 MISSING_REQUIRED_COLUMNS` responses alongside `available_columns`, `detected_header_row`, and `mapping_suggestions`.
+- Updated `backend/tests/uploadApi.test.ts` to verify all Day 5 upload, validation (`400`/`413`/`415`/`422`), manual remapping, response-shape consistency, and temp-file cleanup behaviors.
+
+### Files Created / Modified
+- `backend/src/middleware/upload.ts`
+- `backend/src/parsers/types.ts`
+- `backend/src/routes/uploadRoutes.ts`
+- `backend/tests/uploadApi.test.ts`
+- `README.md`, `Person_B/README.md`, `Person_B/PROGRESS_REPORT.md`
+
+### Tests & Validation Results
+- **Vitest (`npm test`):** **28 passed | 0 failed** (`tests/parsers.test.ts`: **22/22 passed**, `tests/uploadApi.test.ts`: **6/6 passed**).
+- **Build & Typecheck:** `npm run build:backend` and `npm run typecheck --workspace=backend` both **passed** (exit `0`).
+- **Accuracy script (`npm run measure:accuracy`):** Clean Excel **24/24 (100.0%)**, Messy Excel **24/24 (100.0%)**, PDF Catalog **24/24 (100.0%)**.
+
+### Remaining Issues
+- Upload registry (`uploadRegistry` in `backend/src/middleware/upload.ts`) is in-memory for local remap/cleanup sessions; restarting the backend clears active `file_id` mappings.
+- Person A's auth, database persistence (`batch_items`), and ERP duplicate-checking integration remain pending.

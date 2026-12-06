@@ -114,6 +114,12 @@ Upgraded the PDF parser to pass all benchmark and real-world checks without modi
   - **PDF benchmark (`benchmark_products.pdf`):** **28/28** rows parsed (**24/24** ground-truth match at **100.0%** across all fields, exact PDF pages `1` and `2` in `source_row`, **28/28** pass `ParsedItemSchema`).
   - **Real-world AutomationDirect PDFs:** Both `automationdirect_click_analog_io.pdf` (`65` valid items) and `automationdirect_p2_io.pdf` (`7` valid items, `P2-RS` -> `Remote Slave Module`) pass all tests.
 
+### Day 5 — Upload API (`backend/src/middleware/upload.ts`, `backend/src/routes/uploadRoutes.ts`)
+Verified and aligned the upload endpoints with Day 5 requirements:
+- **Multer & Validation (`400` / `413` / `415`):** Single-file `multipart/form-data` upload with 10 MB limit (`MAX_UPLOAD_SIZE_MB`), `.xlsx` / `.xls` / `.pdf` support (`.csv` excluded), generated UUID filenames in `/uploads` preserving `filename` (sanitized original filename) as metadata, `415` on unsupported extension or invalid MIME type, `413` on oversized uploads, and `400` on missing, empty, or spoofed-magic-byte files (with immediate temp cleanup).
+- **Consistent Preview & Remap (`422`):** Both `POST /upload` and `POST /upload/:fileId/remap` share `buildUploadResponse` and `buildMissingColumnsPayload` using a unified `snake_case` contract, returning `missing_fields`, `detected_header_row`, `available_columns`, and `mapping_suggestions` on `422`, and returning `items`, `preview` (first 10 items), `preview_rows`, `total_items`, `warnings`, `file_type`, `filename`, and `mapping_suggestions` (with identical 5-field `ParsedItem` shape for Excel and PDF).
+- **Person A Integration Readiness:** `PreviewItemRow` defines optional `duplicate_flag`, `matched_erp_id`, and `match_score` fields without calling or fabricating duplicate checks.
+
 ---
 
 ## 4. Current Status Summary
@@ -124,6 +130,6 @@ Upgraded the PDF parser to pass all benchmark and real-world checks without modi
 | Day 2 Verified Benchmark (`benchmark/`) | **Completed** | 24 verified OEM products + 4 formatting variations across Excel, PDF & `ground_truth.json` |
 | Excel Parser (`excelParser.ts`) | **Completed** | 12/12 Excel tests pass; 24/24 ground-truth & 28/28 row accuracy on clean & messy Excel |
 | PDF Parser (`pdfParser.ts`) | **Completed (text-based PDFs)** | **28/28** tests pass overall (all PDF parser & upload API PDF tests pass; **24/24** benchmark accuracy; both AutomationDirect PDFs pass). Scanned/image-only PDFs without OCR text layer still return `EmptyFileError`. |
-| Upload API & Magic-Byte Validation (`uploadRoutes.ts`) | **Implemented (local)** | Local parsing, `422` manual remap, and file cleanup work; persistence/auth pending Person A |
+| Upload API & Magic-Byte Validation (`uploadRoutes.ts`, `upload.ts`) | **Completed (Day 5)** | **6/6** upload API tests pass (`400`/`413`/`415`/`422`, remap, consistent preview, cleanup, Person A readiness fields); persistence/auth pending Person A |
 | Frontend Workspace (`frontend/`) | **Implemented (UI)** | `/upload` workspace functional locally; `/login` awaits Person A's `NEXT_PUBLIC_AUTH_API_URL` |
 | Auth Backend, DB Persistence (`batch_items`), ERP Duplicate Checking | **Pending Person A** | Not in repository; no mock auth or fabricated duplicate checks |
