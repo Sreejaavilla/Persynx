@@ -1,12 +1,32 @@
 import type {
+  BatchResponse,
+  CreateBatchRequest,
+  DeleteUploadResponse,
   ManualColumnMapping,
   MappingSuggestions,
-  ParsedItem,
   UploadResponse,
 } from './types';
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '') || 'http://localhost:5000';
+function normalizeBaseUrl(rawUrl: string | undefined, fallback: string): string {
+  const cleaned = rawUrl?.trim().replace(/\/+$/, '');
+  return cleaned || fallback;
+}
+
+export const API_BASE_URL = normalizeBaseUrl(
+  process.env.NEXT_PUBLIC_API_URL,
+  'http://localhost:5000'
+);
+
+export const AUTH_API_BASE_URL = normalizeBaseUrl(
+  process.env.NEXT_PUBLIC_AUTH_API_URL,
+  API_BASE_URL
+);
+
+function buildVersionedUrl(baseUrl: string, apiV1Path: string): string {
+  const root = baseUrl.replace(/\/api\/v1$/i, '');
+  const normalizedPath = apiV1Path.startsWith('/') ? apiV1Path : `/${apiV1Path}`;
+  return `${root}/api/v1${normalizedPath}`;
+}
 
 export interface ApiErrorResponse {
   success?: false;
@@ -22,57 +42,44 @@ export interface ApiErrorResponse {
   file_type?: 'excel' | 'pdf';
   available_columns?: string[];
   mapping_suggestions?: MappingSuggestions;
+  missing_fields?: string[];
   detected_header_row?: number | null;
-}
-
-export type BatchMatchClassification = 'EXACT' | 'FUZZY' | 'NONE';
-
-export interface BatchItemResponse {
-  id?: string;
-  partNumber: string;
-  productName: string;
-  manufacturer: string | null;
-  sourceRow: number | null;
-  status: string;
-  duplicateFlag: boolean;
-  matchScore: number | null;
-  matchClassification: BatchMatchClassification;
-}
-
-export interface BatchRecord {
-  id: string;
-  filename: string;
-  status: string;
-  createdAt: string;
-  itemCount: number;
-  items: BatchItemResponse[];
-}
-
-export interface BatchApiResponse {
-  success: true;
-  batch: BatchRecord;
+  issues?: Array<{ path: string; message: string }>;
 }
 
 export class ApiRequestError extends Error {
   public readonly status: number;
+  public readonly code: string;
+  public readonly isNetworkError: boolean;
   public readonly payload?: ApiErrorResponse;
 
-  constructor(message: string, status: number, payload?: ApiErrorResponse) {
+  constructor(
+    message: string,
+    status: number,
+    payload?: ApiErrorResponse,
+    options?: { code?: string; isNetworkError?: boolean }
+  ) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
     this.payload = payload;
+    this.isNetworkError = options?.isNetworkError ?? status === 0;
+    this.code =
+      options?.code ??
+      payload?.code ??
+      payload?.error?.code ??
+      (status === 0 ? 'NETWORK_ERROR' : 'API_ERROR');
   }
 }
 
 let unauthorizedHandler: (() => void) | null = null;
 
-export function setUnauthorizedHandler(
-  handler: (() => void) | null
-): () => void {
+export function setUnauthorizedHandler(handler: (() => void) | null): () => void {
   unauthorizedHandler = handler;
   return () => {
-    if (unauthorizedHandler === handler) unauthorizedHandler = null;
+    if (unauthorizedHandler === handler) {
+      unauthorizedHandler = null;
+    }
   };
 }
 
@@ -80,143 +87,177 @@ function handleUnauthorized(): void {
   unauthorizedHandler?.();
 }
 
-function getErrorMessage(
-  payload: ApiErrorResponse,
-  fallback: string
-): string {
-  return payload?.message || payload?.error?.message || fallback;
-}
+function parseErrorPayload(raw: unknown, status: number): ApiErrorResponse {
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    const nestedError =
+      obj.error && typeof obj.error === 'object'
+        ? (obj.error as Record<string, unknown>)
+        : undefined;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
+    const code =
+      (typeof obj.code === 'string' && obj.code) ||
+      (typeof nestedError?.code === 'string' && nestedError.code) ||
+      undefined;
+    const baseMessage =
+      (typeof obj.message === 'string' && obj.message) ||
+      (typeof nestedError?.message === 'string' && nestedError.message) ||
+      `Request failed with HTTP ${status}.`;
+    const issues = Array.isArray(nestedError?.issues)
+      ? (nestedError.issues as Array<{ path: string; message: string }>)
+      : undefined;
+    const issueText = issues
+      ?.map((issue) => issue.message)
+      .filter(Boolean)
+      .join(' ');
+    const message = issueText ? `${baseMessage}: ${issueText}` : baseMessage;
 
-function isBatchApiResponse(value: unknown): value is BatchApiResponse {
-  if (!isRecord(value) || value.success !== true || !isRecord(value.batch)) {
-    return false;
+    return {
+      success: false,
+      code,
+      message,
+      file_id: typeof obj.file_id === 'string' ? obj.file_id : undefined,
+      filename: typeof obj.filename === 'string' ? obj.filename : undefined,
+      file_type:
+        obj.file_type === 'excel' || obj.file_type === 'pdf' ? obj.file_type : undefined,
+      available_columns: Array.isArray(obj.available_columns)
+        ? (obj.available_columns as string[])
+        : undefined,
+      mapping_suggestions:
+        obj.mapping_suggestions && typeof obj.mapping_suggestions === 'object'
+          ? (obj.mapping_suggestions as MappingSuggestions)
+          : undefined,
+      missing_fields: Array.isArray(obj.missing_fields)
+        ? (obj.missing_fields as string[])
+        : undefined,
+      detected_header_row:
+        typeof obj.detected_header_row === 'number' || obj.detected_header_row === null
+          ? obj.detected_header_row
+          : undefined,
+      issues,
+    };
   }
 
-  const batch = value.batch;
-  return (
-    typeof batch.id === 'string' &&
-    typeof batch.filename === 'string' &&
-    typeof batch.status === 'string' &&
-    typeof batch.createdAt === 'string' &&
-    typeof batch.itemCount === 'number' &&
-    Array.isArray(batch.items) &&
-    batch.items.every(
-      (item) =>
-        isRecord(item) &&
-        typeof item.partNumber === 'string' &&
-        typeof item.productName === 'string' &&
-        (typeof item.manufacturer === 'string' || item.manufacturer === null) &&
-        (typeof item.sourceRow === 'number' || item.sourceRow === null) &&
-        typeof item.status === 'string' &&
-        typeof item.duplicateFlag === 'boolean' &&
-        (typeof item.matchScore === 'number' || item.matchScore === null) &&
-        (item.matchClassification === 'EXACT' ||
-          item.matchClassification === 'FUZZY' ||
-          item.matchClassification === 'NONE')
-    )
-  );
+  return {
+    success: false,
+    message: `Request failed with HTTP ${status}.`,
+  };
 }
 
-function getBatchErrorMessage(
-  payload: ApiErrorResponse,
-  fallback: string
-): string {
-  const message = getErrorMessage(payload, fallback);
-  const issues = payload.error?.issues
-    ?.map((issue) => issue.message)
-    .filter((issue): issue is string => Boolean(issue));
-  return issues?.length ? `${message}: ${issues.join(' ')}` : message;
+export function formatUploadErrorMessage(err: unknown): string {
+  if (!(err instanceof ApiRequestError)) {
+    return 'An unexpected error occurred while processing the request.';
+  }
+
+  if (err.isNetworkError || err.status === 0) {
+    return `Network error: unable to connect to ${API_BASE_URL}. Confirm the backend server is running and reachable.`;
+  }
+
+  if (err.status === 401 || err.code === 'UNAUTHORIZED') {
+    return 'Your session has expired. Please sign in again.';
+  }
+
+  switch (err.code) {
+    case 'NO_FILE':
+      return 'No file was provided. Select a valid .xlsx, .xls, or .pdf catalog file.';
+    case 'EMPTY_FILE':
+      return (
+        err.message ||
+        'The uploaded file is empty or contains no extractable product rows (scanned PDFs without text are not supported).'
+      );
+    case 'UNSUPPORTED_FILE_TYPE':
+    case 'INVALID_MIME_TYPE':
+      return err.message || 'Unsupported file type. Only .xlsx, .xls, and .pdf files are accepted.';
+    case 'INVALID_FILE_CONTENT':
+    case 'MALFORMED_FILE':
+      return err.message || 'Invalid or corrupted file content for the selected extension.';
+    case 'FILE_TOO_LARGE':
+      return 'The uploaded file exceeds the 10 MB maximum upload limit.';
+    case 'MISSING_REQUIRED_COLUMNS': {
+      const missingList = err.payload?.missing_fields?.length
+        ? ` (${err.payload.missing_fields.join(', ')})`
+        : '';
+      return `Missing required columns${missingList}. Map Part Number and Product Name below to parse this Excel sheet.`;
+    }
+    case 'UPLOAD_NOT_FOUND':
+      return 'Upload session not found or cleared (active file IDs are kept in memory and cleared on backend restart or after 1 hour). Please re-upload the file.';
+    default:
+      return err.message || `Request failed with HTTP ${err.status}.`;
+  }
 }
 
-async function requestBatch(
-  path: string,
-  method: 'GET' | 'POST',
-  accessToken: string,
-  body?: unknown,
-  idempotencyKey?: string
-): Promise<BatchApiResponse> {
-  let response: Response;
+export interface ApiFetchOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  accessToken: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  networkTargetLabel?: string;
+}
+
+export async function apiFetchJson<T>(
+  url: string,
+  options: ApiFetchOptions
+): Promise<T> {
+  const {
+    method = 'GET',
+    accessToken,
+    body,
+    headers = {},
+    networkTargetLabel = url,
+  } = options;
+
+  const requestHeaders: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    ...headers,
+  };
+
+  let serializedBody: string | undefined;
+  if (body !== undefined) {
+    requestHeaders['Content-Type'] = 'application/json';
+    serializedBody = JSON.stringify(body);
+  }
+
+  let res: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/v1/batches${path}`, {
+    res = await fetch(url, {
       method,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(idempotencyKey === undefined
-          ? {}
-          : { 'Idempotency-Key': idempotencyKey }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: requestHeaders,
+      body: serializedBody,
     });
   } catch {
     throw new ApiRequestError(
-      `Network error while ${method === 'POST' ? 'creating' : 'loading'} the batch.`,
-      0
+      `Network error while connecting to ${networkTargetLabel}. Is the backend server running?`,
+      0,
+      {
+        success: false,
+        code: 'NETWORK_ERROR',
+        message: `Network error while connecting to ${networkTargetLabel}.`,
+      },
+      { code: 'NETWORK_ERROR', isNetworkError: true }
     );
   }
 
-  if (response.status === 401) {
+  if (res.status === 401) {
     handleUnauthorized();
     throw new ApiRequestError(
       'Your session has expired. Please sign in again.',
-      response.status
+      res.status,
+      {
+        success: false,
+        code: 'UNAUTHORIZED',
+        message: 'Your session has expired. Please sign in again.',
+      }
     );
   }
 
-  const data: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const payload = isRecord(data) ? (data as ApiErrorResponse) : {};
-    throw new ApiRequestError(
-      getBatchErrorMessage(
-        payload,
-        `Batch ${method === 'POST' ? 'creation' : 'retrieval'} failed (HTTP ${response.status}).`
-      ),
-      response.status,
-      payload
-    );
+  const rawBody = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const errPayload = parseErrorPayload(rawBody, res.status);
+    throw new ApiRequestError(errPayload.message ?? `HTTP ${res.status}`, res.status, errPayload);
   }
 
-  if (!isBatchApiResponse(data)) {
-    throw new ApiRequestError(
-      `Unexpected server response while ${method === 'POST' ? 'creating' : 'loading'} the batch.`,
-      response.status
-    );
-  }
-
-  return data;
-}
-
-export function createBatch(
-  filename: string,
-  items: readonly ParsedItem[],
-  accessToken: string,
-  idempotencyKey: string
-): Promise<BatchApiResponse> {
-  const requestItems = items.map((item) => ({
-    part_number: item.part_number,
-    product_name: item.product_name,
-    ...(item.manufacturer === undefined ? {} : { manufacturer: item.manufacturer }),
-    ...(item.size === undefined ? {} : { size: item.size }),
-    ...(item.source_row === undefined ? {} : { source_row: item.source_row }),
-  }));
-  return requestBatch(
-    '',
-    'POST',
-    accessToken,
-    { filename, items: requestItems },
-    idempotencyKey
-  );
-}
-
-export function getBatch(
-  batchId: string,
-  accessToken: string
-): Promise<BatchApiResponse> {
-  return requestBatch(`/${encodeURIComponent(batchId)}`, 'GET', accessToken);
+  return rawBody as T;
 }
 
 export function uploadDocumentWithProgress(params: {
@@ -250,11 +291,17 @@ export function uploadDocumentWithProgress(params: {
         reject(
           new ApiRequestError(
             'Your session has expired. Please sign in again.',
-            xhr.status
+            xhr.status,
+            {
+              success: false,
+              code: 'UNAUTHORIZED',
+              message: 'Your session has expired. Please sign in again.',
+            }
           )
         );
         return;
       }
+
       let parsed: unknown = null;
       try {
         parsed = JSON.parse(xhr.responseText);
@@ -271,16 +318,10 @@ export function uploadDocumentWithProgress(params: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(parsed as UploadResponse);
       } else {
-        const errPayload =
-          parsed && typeof parsed === 'object'
-            ? (parsed as ApiErrorResponse)
-            : {};
+        const errPayload = parseErrorPayload(parsed, xhr.status);
         reject(
           new ApiRequestError(
-            getErrorMessage(
-              errPayload,
-              `Upload failed with HTTP ${xhr.status}`
-            ),
+            errPayload.message ?? `Upload failed with HTTP ${xhr.status}`,
             xhr.status,
             errPayload
           )
@@ -292,7 +333,13 @@ export function uploadDocumentWithProgress(params: {
       reject(
         new ApiRequestError(
           `Network error while connecting to ${API_BASE_URL}/upload. Is the backend server running?`,
-          0
+          0,
+          {
+            success: false,
+            code: 'NETWORK_ERROR',
+            message: `Network error while connecting to ${API_BASE_URL}/upload.`,
+          },
+          { code: 'NETWORK_ERROR', isNetworkError: true }
         )
       );
     };
@@ -306,67 +353,66 @@ export async function remapUploadedFile(params: {
   columnMapping: ManualColumnMapping;
   accessToken: string;
 }): Promise<UploadResponse> {
-  const res = await fetch(`${API_BASE_URL}/upload/${encodeURIComponent(params.fileId)}/remap`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${params.accessToken}`,
-    },
-    body: JSON.stringify({ column_mapping: params.columnMapping }),
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
-    handleUnauthorized();
-    throw new ApiRequestError(
-      'Your session has expired. Please sign in again.',
-      res.status
-    );
-  }
-  if (!res.ok) {
-    const errPayload =
-      data && typeof data === 'object' ? (data as ApiErrorResponse) : {};
-    throw new ApiRequestError(
-      getErrorMessage(
-        errPayload,
-        `Column remapping failed (HTTP ${res.status})`
-      ),
-      res.status,
-      errPayload
-    );
-  }
-  return data as UploadResponse;
+  return apiFetchJson<UploadResponse>(
+    `${API_BASE_URL}/upload/${encodeURIComponent(params.fileId)}/remap`,
+    {
+      method: 'POST',
+      accessToken: params.accessToken,
+      body: { column_mapping: params.columnMapping },
+      networkTargetLabel: `${API_BASE_URL}/upload/:fileId/remap`,
+    }
+  );
 }
 
 export async function clearUploadedFile(
   fileId: string,
   accessToken: string
-): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(`${API_BASE_URL}/upload/${encodeURIComponent(fileId)}`, {
+): Promise<DeleteUploadResponse> {
+  return apiFetchJson<DeleteUploadResponse>(
+    `${API_BASE_URL}/upload/${encodeURIComponent(fileId)}`,
+    {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-  } catch {
-    throw new ApiRequestError('Network error while deleting the uploaded file.', 0);
-  }
+      accessToken,
+      networkTargetLabel: `${API_BASE_URL}/upload/:fileId`,
+    }
+  );
+}
 
-  if (res.status === 401) {
-    handleUnauthorized();
-    throw new ApiRequestError(
-      'Your session has expired. Please sign in again.',
-      res.status
-    );
-  }
-  if (!res.ok) {
-    const data: unknown = await res.json().catch(() => ({}));
-    const payload =
-      data && typeof data === 'object' ? (data as ApiErrorResponse) : {};
-    throw new ApiRequestError(
-      getErrorMessage(payload, `File deletion failed (HTTP ${res.status}).`),
-      res.status,
-      payload
-    );
-  }
+export async function createBatch(
+  payload: CreateBatchRequest,
+  accessToken: string,
+  idempotencyKey?: string
+): Promise<BatchResponse> {
+  const requestItems = payload.items.map((item) => ({
+    part_number: item.part_number,
+    product_name: item.product_name,
+    ...(item.manufacturer === undefined ? {} : { manufacturer: item.manufacturer }),
+    ...(item.size === undefined ? {} : { size: item.size }),
+    ...(item.source_row === undefined ? {} : { source_row: item.source_row }),
+  }));
+
+  return apiFetchJson<BatchResponse>(buildVersionedUrl(AUTH_API_BASE_URL, '/batches'), {
+    method: 'POST',
+    accessToken,
+    body: {
+      filename: payload.filename,
+      items: requestItems,
+    },
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    networkTargetLabel: `${AUTH_API_BASE_URL} (/api/v1/batches)`,
+  });
+}
+
+export async function getBatchById(
+  batchId: string,
+  accessToken: string
+): Promise<BatchResponse> {
+  return apiFetchJson<BatchResponse>(
+    buildVersionedUrl(AUTH_API_BASE_URL, `/batches/${encodeURIComponent(batchId)}`),
+    {
+      method: 'GET',
+      accessToken,
+      networkTargetLabel: `${AUTH_API_BASE_URL} (/api/v1/batches/:id)`,
+    }
+  );
 }

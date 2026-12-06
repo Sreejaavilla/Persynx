@@ -54,6 +54,10 @@ export interface PreviewItemRow {
   size?: string;
   validation_status: PreviewRowStatus;
   validation_messages: string[];
+  // Reserved optional fields for Person A's future ERP duplicate checker (left unset during Day 5)
+  duplicate_flag?: boolean;
+  matched_erp_id?: string | null;
+  match_score?: number | null;
 }
 
 export interface UploadResponse {
@@ -65,6 +69,7 @@ export interface UploadResponse {
   valid_items: number;
   invalid_items: number;
   items: ParsedItem[];
+  preview: ParsedItem[];
   preview_rows: PreviewItemRow[];
   mapping_suggestions: MappingSuggestions | Record<string, never>;
   available_columns: string[];
