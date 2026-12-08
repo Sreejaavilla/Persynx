@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Clock, Cpu, FileSpreadsheet, LogIn } from 'lucide-react';
+import { Cpu, FileSpreadsheet, LogIn, LogOut, ShieldCheck, User } from 'lucide-react';
+import { useAuth } from '@/components/AuthProvider';
 
 export function AppHeader() {
   const pathname = usePathname();
+  const { isAuthenticated, user, logout } = useAuth();
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950 text-slate-100 shadow-sm">
@@ -21,7 +23,7 @@ export function AppHeader() {
                   Persynx
                 </span>
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-sky-300 ring-1 ring-slate-700">
-                  Parser UI
+                  Ingestion UI
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -31,34 +33,56 @@ export function AppHeader() {
           </Link>
 
           <nav className="flex items-center gap-1">
-            <Link
-              href="/upload"
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                pathname === '/upload' || pathname === '/'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              <FileSpreadsheet className="h-4 w-4 text-sky-400" />
-              Document Upload
-            </Link>
-            <Link
-              href="/login"
-              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                pathname === '/login'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-              }`}
-            >
-              <LogIn className="h-4 w-4 text-slate-400" />
-              Login
-            </Link>
+            {isAuthenticated ? (
+              <Link
+                href="/upload"
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                  pathname === '/upload' || pathname === '/'
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                }`}
+              >
+                <FileSpreadsheet className="h-4 w-4 text-sky-400" />
+                Document Upload
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                  pathname === '/login'
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                }`}
+              >
+                <LogIn className="h-4 w-4 text-sky-400" />
+                Login
+              </Link>
+            )}
           </nav>
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-full bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
-          <Clock className="h-3.5 w-3.5" />
-          <span>Person A Auth &amp; ERP Sync Pending</span>
+        <div className="flex items-center gap-3">
+          {isAuthenticated && user ? (
+            <>
+              <div className="flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30">
+                <User className="h-3.5 w-3.5" />
+                <span>{user.email || user.name}</span>
+              </div>
+              <button
+                type="button"
+                onClick={logout}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5 text-rose-400" />
+                Logout
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-1.5 rounded-full bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300 ring-1 ring-slate-700">
+              <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
+              <span>Sign In Required</span>
+            </div>
+          )}
         </div>
       </div>
     </header>

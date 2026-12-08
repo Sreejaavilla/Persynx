@@ -2,6 +2,8 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { authRouter } from './routes/auth.routes.js';
+import { batchesRouter } from './routes/batches.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { createUploadRouter, type UploadRouterOptions } from './routes/uploadRoutes.js';
 
@@ -39,6 +41,8 @@ export function createApp(options?: CreateAppOptions): Express {
 
   app.use('/api/v1/health', healthRouter);
   app.use('/health', healthRouter);
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/batches', batchesRouter);
 
   const uploadRouter = createUploadRouter(options);
   app.use('/api/v1', uploadRouter);

@@ -8,6 +8,7 @@ export type SupportedFileExtension = '.xlsx' | '.xls' | '.pdf';
 
 export interface StoredUploadRecord {
   fileId: string;
+  ownerId: string;
   storedPath: string;
   storedFilename: string;
   originalFilename: string;
@@ -17,7 +18,10 @@ export interface StoredUploadRecord {
   createdAt: number;
 }
 
+export const UPLOAD_RETENTION_MS = 60 * 60 * 1000; // 1 hour
+
 const uploadRegistry = new Map<string, StoredUploadRecord>();
+const inFlightUploadPaths = new Set<string>();
 
 const ALLOWED_EXTENSIONS = new Set<string>(['.xlsx', '.xls', '.pdf']);
 
@@ -63,10 +67,11 @@ export function sanitizeOriginalFilename(rawName: string): {
   baseName: string;
   extension: string;
   cleanFilename: string;
+  originalFilename: string;
 } {
   // Strip any directory traversal components and null bytes
   const withoutNulls = rawName.replace(/\0/g, '');
-  const baseOnly = path.basename(withoutNulls.replace(/\\/g, '/'));
+  const baseOnly = path.basename(withoutNulls.replace(/\\/g, '/')).trim();
   const ext = path.extname(baseOnly).toLowerCase();
   const rawBase = path.basename(baseOnly, ext);
   const safeBase =
@@ -80,6 +85,7 @@ export function sanitizeOriginalFilename(rawName: string): {
     baseName: safeBase,
     extension: ext,
     cleanFilename: `${safeBase}${ext}`,
+    originalFilename: baseOnly || `${safeBase}${ext}`,
   };
 }
 
@@ -138,16 +144,93 @@ export function registerUpload(record: StoredUploadRecord): void {
   uploadRegistry.set(record.fileId, record);
 }
 
-export function getRegisteredUpload(fileId: string): StoredUploadRecord | undefined {
-  return uploadRegistry.get(fileId);
+export function getRegisteredUpload(fileId: string, ownerId: string): StoredUploadRecord | undefined {
+  const record = uploadRegistry.get(fileId);
+  return record?.ownerId === ownerId ? record : undefined;
 }
 
-export function deleteRegisteredUpload(fileId: string): boolean {
+export function deleteRegisteredUpload(fileId: string, ownerId: string): boolean {
   const record = uploadRegistry.get(fileId);
-  if (!record) return false;
+  if (!record || record.ownerId !== ownerId) return false;
   removeFileQuietly(record.storedPath);
   uploadRegistry.delete(fileId);
   return true;
+}
+
+/**
+ * Mark a file path on disk as actively being processed so concurrent cleanup passes skip it.
+ */
+export function markUploadPathInFlight(filePath: string): () => void {
+  const resolved = path.resolve(filePath);
+  inFlightUploadPaths.add(resolved);
+  return () => {
+    inFlightUploadPaths.delete(resolved);
+  };
+}
+
+/**
+ * Safely delete stale uploaded files older than maxAgeMs (1 hour by default),
+ * skipping .gitkeep, directories, recent files, and any active/in-flight uploads.
+ */
+export function cleanupExpiredUploads(
+  uploadDir = env.UPLOAD_DIR,
+  maxAgeMs = UPLOAD_RETENTION_MS,
+  now = Date.now()
+): number {
+  if (!fs.existsSync(uploadDir)) return 0;
+
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(uploadDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  let deletedCount = 0;
+
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name === '.gitkeep') {
+      continue;
+    }
+
+    const fullPath = path.resolve(uploadDir, entry.name);
+    if (inFlightUploadPaths.has(fullPath)) {
+      continue;
+    }
+
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(fullPath);
+    } catch {
+      continue;
+    }
+
+    if (now - stats.mtimeMs <= maxAgeMs) {
+      continue;
+    }
+
+    let matchingRecord: StoredUploadRecord | undefined;
+    for (const record of uploadRegistry.values()) {
+      if (path.resolve(record.storedPath) === fullPath) {
+        matchingRecord = record;
+        break;
+      }
+    }
+
+    if (matchingRecord && now - matchingRecord.createdAt <= maxAgeMs) {
+      continue;
+    }
+
+    removeFileQuietly(fullPath);
+    if (matchingRecord) {
+      uploadRegistry.delete(matchingRecord.fileId);
+    }
+    if (!fs.existsSync(fullPath)) {
+      deletedCount += 1;
+    }
+  }
+
+  return deletedCount;
 }
 
 export function createUploadMiddleware(options?: {
@@ -182,7 +265,7 @@ export function createUploadMiddleware(options?: {
           new UploadValidationError(
             'UNSUPPORTED_FILE_TYPE',
             `Unsupported file extension "${extension || 'none'}". Only .xlsx, .xls, and .pdf files are supported.`,
-            400
+            415
           )
         );
         return;
@@ -195,7 +278,7 @@ export function createUploadMiddleware(options?: {
           new UploadValidationError(
             'INVALID_MIME_TYPE',
             `MIME type "${file.mimetype}" is not valid for ${typedExt} files.`,
-            400
+            415
           )
         );
         return;

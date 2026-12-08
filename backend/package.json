@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "seed:erp": "tsx src/scripts/seedErpProducts.ts",
     "generate:benchmark": "tsx src/scripts/generateBenchmark.ts",
     "measure:accuracy": "tsx src/scripts/measureAccuracy.ts",
     "prisma:generate": "prisma generate",

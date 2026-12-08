@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 import { NextFunction, Request, Response, Router } from 'express';
 import multer from 'multer';
+import { authenticate } from '../middleware/auth.js';
 import {
+  cleanupExpiredUploads,
   createUploadMiddleware,
   deleteRegisteredUpload,
   getRegisteredUpload,
+  markUploadPathInFlight,
   registerUpload,
   removeFileQuietly,
   sanitizeOriginalFilename,
@@ -26,6 +29,65 @@ import {
 export interface UploadRouterOptions {
   uploadDir?: string;
   maxFileSizeBytes?: number;
+}
+
+const PREVIEW_LIMIT = 10;
+
+function computeMissingRequiredFields(err: MissingColumnsError): string[] {
+  const missing: string[] = [];
+  if (!err.mapping_suggestions.part_number?.suggested_column) {
+    missing.push('part_number');
+  }
+  if (!err.mapping_suggestions.product_name?.suggested_column) {
+    missing.push('product_name');
+  }
+  return missing.length > 0 ? missing : ['part_number', 'product_name'];
+}
+
+function buildUploadResponse(params: {
+  fileId: string;
+  originalFileName: string;
+  parseResult: ParseResult;
+}): UploadResponse {
+  const { fileId, originalFileName, parseResult } = params;
+  return {
+    success: true,
+    file_id: fileId,
+    filename: originalFileName,
+    file_type: parseResult.file_type,
+    total_items: parseResult.total_items,
+    valid_items: parseResult.valid_items,
+    invalid_items: parseResult.invalid_items,
+    items: parseResult.items,
+    preview: parseResult.items.slice(0, PREVIEW_LIMIT),
+    preview_rows: parseResult.preview_rows,
+    mapping_suggestions: parseResult.mapping_suggestions,
+    available_columns: parseResult.available_columns,
+    detected_header_row: parseResult.detected_header_row,
+    warnings: parseResult.warnings,
+    validation_errors: parseResult.validation_errors,
+  };
+}
+
+function buildMissingColumnsPayload(params: {
+  err: MissingColumnsError;
+  fileId: string;
+  originalFileName: string;
+  fileType: 'excel' | 'pdf';
+}) {
+  const { err, fileId, originalFileName, fileType } = params;
+  return {
+    success: false,
+    code: err.code,
+    message: err.message,
+    file_id: fileId,
+    filename: originalFileName,
+    file_type: fileType,
+    available_columns: err.available_columns,
+    mapping_suggestions: err.mapping_suggestions,
+    missing_fields: computeMissingRequiredFields(err),
+    detected_header_row: err.detected_header_row,
+  };
 }
 
 function parseManualMappingInput(raw: unknown): ManualColumnMapping | undefined {
@@ -55,12 +117,29 @@ function parseManualMappingInput(raw: unknown): ManualColumnMapping | undefined 
   return result.data;
 }
 
+function requireUserId(req: Request, res: Response): string | undefined {
+  if (req.userId) {
+    return req.userId;
+  }
+
+  res.status(401).json({
+    success: false,
+    code: 'UNAUTHORIZED',
+    message: 'A valid access token is required.',
+  });
+  return undefined;
+}
+
 export function createUploadRouter(options?: UploadRouterOptions): Router {
   const router = Router();
+  router.use(authenticate);
+  const uploadDir = options?.uploadDir;
+  cleanupExpiredUploads(uploadDir);
   const upload = createUploadMiddleware(options);
   const singleUpload = upload.single('file');
 
   const handleMulter = (req: Request, res: Response, next: NextFunction) => {
+    cleanupExpiredUploads(uploadDir);
     singleUpload(req, res, (err: unknown) => {
       if (!err) {
         next();
@@ -102,6 +181,9 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
   };
 
   router.post('/upload', handleMulter, async (req: Request, res: Response) => {
+    const ownerId = requireUserId(req, res);
+    if (!ownerId) return;
+
     const uploadedFile = req.file;
     if (!uploadedFile) {
       res.status(400).json({
@@ -112,11 +194,12 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
       return;
     }
 
-    const { cleanFilename, extension } = sanitizeOriginalFilename(
+    const { originalFilename: originalMetaName, extension } = sanitizeOriginalFilename(
       uploadedFile.originalname || uploadedFile.filename
     );
     const typedExt = extension as SupportedFileExtension;
     const fileType: 'excel' | 'pdf' = typedExt === '.pdf' ? 'pdf' : 'excel';
+    const releaseInFlight = markUploadPathInFlight(uploadedFile.path);
 
     try {
       if (uploadedFile.size === 0) {
@@ -157,26 +240,24 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         if (err instanceof MissingColumnsError) {
           registerUpload({
             fileId,
+            ownerId,
             storedPath: uploadedFile.path,
             storedFilename: uploadedFile.filename,
-            originalFilename: cleanFilename,
+            originalFilename: originalMetaName,
             extension: typedExt,
             fileType,
             sizeBytes: uploadedFile.size,
             createdAt: Date.now(),
           });
 
-          res.status(err.statusCode).json({
-            success: false,
-            code: err.code,
-            message: err.message,
-            file_id: fileId,
-            filename: cleanFilename,
-            file_type: fileType,
-            available_columns: err.available_columns,
-            mapping_suggestions: err.mapping_suggestions,
-            detected_header_row: err.detected_header_row,
-          });
+          res.status(err.statusCode).json(
+            buildMissingColumnsPayload({
+              err,
+              fileId,
+              originalFileName: originalMetaName,
+              fileType,
+            })
+          );
           return;
         }
         throw err;
@@ -184,31 +265,21 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
 
       registerUpload({
         fileId,
+        ownerId,
         storedPath: uploadedFile.path,
         storedFilename: uploadedFile.filename,
-        originalFilename: cleanFilename,
+        originalFilename: originalMetaName,
         extension: typedExt,
         fileType,
         sizeBytes: uploadedFile.size,
         createdAt: Date.now(),
       });
 
-      const responseBody: UploadResponse = {
-        success: true,
-        file_id: fileId,
-        filename: cleanFilename,
-        file_type: parseResult.file_type,
-        total_items: parseResult.total_items,
-        valid_items: parseResult.valid_items,
-        invalid_items: parseResult.invalid_items,
-        items: parseResult.items,
-        preview_rows: parseResult.preview_rows,
-        mapping_suggestions: parseResult.mapping_suggestions,
-        available_columns: parseResult.available_columns,
-        detected_header_row: parseResult.detected_header_row,
-        warnings: parseResult.warnings,
-        validation_errors: parseResult.validation_errors,
-      };
+      const responseBody = buildUploadResponse({
+        fileId,
+        originalFileName: originalMetaName,
+        parseResult,
+      });
 
       res.status(200).json(responseBody);
     } catch (err) {
@@ -228,12 +299,17 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         code: 'INTERNAL_PARSE_ERROR',
         message: err instanceof Error ? err.message : 'Unexpected parsing error.',
       });
+    } finally {
+      releaseInFlight();
     }
   });
 
   router.post('/upload/:fileId/remap', async (req: Request, res: Response) => {
+    const ownerId = requireUserId(req, res);
+    if (!ownerId) return;
+
     const fileId = String(req.params.fileId || '');
-    const record = getRegisteredUpload(fileId);
+    const record = getRegisteredUpload(fileId, ownerId);
     if (!record) {
       res.status(404).json({
         success: false,
@@ -252,6 +328,7 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
       return;
     }
 
+    const releaseInFlight = markUploadPathInFlight(record.storedPath);
     try {
       const manualMapping = parseManualMappingInput(req.body?.column_mapping ?? req.body);
       const sheetName =
@@ -264,37 +341,23 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         sheetName,
       });
 
-      const responseBody: UploadResponse = {
-        success: true,
-        file_id: record.fileId,
-        filename: record.originalFilename,
-        file_type: parseResult.file_type,
-        total_items: parseResult.total_items,
-        valid_items: parseResult.valid_items,
-        invalid_items: parseResult.invalid_items,
-        items: parseResult.items,
-        preview_rows: parseResult.preview_rows,
-        mapping_suggestions: parseResult.mapping_suggestions,
-        available_columns: parseResult.available_columns,
-        detected_header_row: parseResult.detected_header_row,
-        warnings: parseResult.warnings,
-        validation_errors: parseResult.validation_errors,
-      };
+      const responseBody = buildUploadResponse({
+        fileId: record.fileId,
+        originalFileName: record.originalFilename,
+        parseResult,
+      });
 
       res.status(200).json(responseBody);
     } catch (err) {
       if (err instanceof MissingColumnsError) {
-        res.status(err.statusCode).json({
-          success: false,
-          code: err.code,
-          message: err.message,
-          file_id: record.fileId,
-          filename: record.originalFilename,
-          file_type: 'excel',
-          available_columns: err.available_columns,
-          mapping_suggestions: err.mapping_suggestions,
-          detected_header_row: err.detected_header_row,
-        });
+        res.status(err.statusCode).json(
+          buildMissingColumnsPayload({
+            err,
+            fileId: record.fileId,
+            originalFileName: record.originalFilename,
+            fileType: 'excel',
+          })
+        );
         return;
       }
 
@@ -312,12 +375,17 @@ export function createUploadRouter(options?: UploadRouterOptions): Router {
         code: 'INTERNAL_REMAP_ERROR',
         message: err instanceof Error ? err.message : 'Failed to remap uploaded file.',
       });
+    } finally {
+      releaseInFlight();
     }
   });
 
   router.delete('/upload/:fileId', (req: Request, res: Response) => {
+    const ownerId = requireUserId(req, res);
+    if (!ownerId) return;
+
     const fileId = String(req.params.fileId || '');
-    const deleted = deleteRegisteredUpload(fileId);
+    const deleted = deleteRegisteredUpload(fileId, ownerId);
     res.status(200).json({
       success: true,
       cleared: deleted,
