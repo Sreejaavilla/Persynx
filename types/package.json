@@ -2,8 +2,22 @@
   "name": "@persynx/types",
   "version": "1.0.0",
   "private": true,
-  "main": "./dist/parsed-item.js",
-  "types": "./dist/parsed-item.d.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./parsed-item": {
+      "types": "./dist/parsed-item.d.ts",
+      "default": "./dist/parsed-item.js"
+    },
+    "./specs": {
+      "types": "./dist/specs.d.ts",
+      "default": "./dist/specs.js"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
