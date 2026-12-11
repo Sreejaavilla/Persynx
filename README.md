@@ -263,6 +263,7 @@ npm run measure:accuracy
 - **Real-world PDFs (`benchmark/real-world/`):** Both AutomationDirect PDFs (`automationdirect_click_analog_io.pdf` — 65 valid items, `automationdirect_p2_io.pdf` — 7 valid items) pass parsing tests without fabricating missing OEM/price fields; they were not independently audited for 100% line-by-line recall.
 
 ### Verified Automated Test Suites
+- `npm test` builds the shared types and generates the Prisma client before running Vitest. Backend tests use mocked Prisma clients and a reserved, non-routable test database URL; they do not require PostgreSQL and never use `backend\.env`.
 - **Backend (`npm test`, 7 files, 77 passed, 0 failed):**
   - `tests/partNumberNormalization.test.ts` (**5/5**)
   - `tests/erpSeed.test.ts` (**3/3** — validates 40 mock ERP seed products)

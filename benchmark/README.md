@@ -111,4 +111,4 @@ Rows 26–29 in `benchmark_products.xlsx` (and their corresponding rows in `benc
 ## 8. Known Limitations
 - **PDF multi-word / space-separated SKUs:** SKF designations like `22210 E`, `3205 A`, `NU 205 ECP`, and near-duplicate variants `6205 2RSH` and `dsbc 50 100 ppva n3` contain spaces; naive whitespace-delimited PDF tokenizers may split or miss them until Day 4+ PDF parser improvements are applied.
 - **Intentionally omitted `Size` values:** Three verified items (`VUVG-L14-T32U-AT-G18-1P3`, `3RT2015-1BB41`, `3RV2011-1JA10`) leave `Size` empty intentionally because overall housing dimensions were not present on the fetched summary pages; parsers must leave `size` `undefined` rather than guessing.
-- **Pre-existing backend test suite:** `backend/tests/parsers.test.ts` (from an earlier commit outside `/benchmark/`) still asserts the older 25-record synthetic dataset and was not modified under Day 2's `/benchmark/`-only scope boundary.
+- **Backend parser test contract:** `backend/tests/parsers.test.ts` expects all 28 benchmark rows (24 canonical ground-truth products plus 4 formatting variants), as documented above.
