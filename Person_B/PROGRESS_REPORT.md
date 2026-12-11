@@ -208,3 +208,26 @@
   - Extracted the explicit-confirmation workflow controller in `frontend/src/lib/workflow.ts` and wired `upload/page.tsx` so upload/parsing and repeated column remaps never create batches; batch creation runs once only after clicking **Confirm & Create Batch** (with a synchronous double-click lock, stable `Idempotency-Key`, loading state, and preserved preview + **Retry Create Batch** on failure).
   - Built `frontend/src/lib/batch.ts` (`associateBatchItemsWithPreviewRows`) to match `BatchItem` duplicate classification (`EXACT`, `FUZZY` + score, `NONE`) and `PENDING` status back to `preview_rows` via composite keys (`partNumber`, `sourceRow`, `productName`) without modifying `preview_rows`'s reserved fields (`duplicate_flag`, `matched_erp_id`, `match_score`).
 - **Tests:** Added `frontend/tests/apiAndBatch.test.ts` (`5/5` passed) and `frontend/tests/uploadWorkflow.test.ts` (`5/5` passed) — **10/10** total — verifying JWT expiry, login/401 handling, explicit-confirmation batch creation, multi-remap without creating batches, double-click prevention, failure preview preservation/retry, PDF upload flow, and composite-key duplicate rendering.
+
+---
+
+## Week 2 — Day 1 (`feat/b/contract-v2`)
+
+- **Current Branch:** `feat/b/contract-v2` (synced via `--no-commit` merge with `origin/main` at `32c8a76`, preserving `ef6581b` and `c86638d`)
+- **Week 2 Scope Initiated:** Shared `ProductSpecs` Contract v2 schema, configurable OpenAI-compatible LLM client, and smoke-test tooling (while preserving Week 1 ingestion UI and awaiting Person A's finalized Contract v2 research API exports)
+
+### Actual Work Completed
+- **Shared Contract v2 Spec Schema (`ef6581b`):**
+  - Added `SpecValueSchema`, `ProductSpecsSchema` (`.strict()`, string/array caps, evidence quotes, `modelConfidence` bounded `0–1`), and inferred `ProductSpecs` type in `types/specs.ts`.
+  - Added barrel export `types/index.ts` and updated `types/package.json` (`@persynx/types` and `@persynx/types/specs` exports preserving `ParsedItem` / `ParsedItemSchema`) and `types/tsconfig.json`.
+  - Added `backend/tests/specs.test.ts` covering valid objects, null boundaries, unknown-key rejection, confidence bounds, and string/array caps.
+- **Configurable LLM Client & Smoke Script (`c86638d`):**
+  - Added `openai` (`^7.72.0`) to `backend/package.json` (`package-lock.json`).
+  - Implemented `chatJson({ system, user })` in `backend/src/research/extraction/llm-client.ts` (`LLM_API_KEY`, optional `LLM_BASE_URL`, `LLM_MODEL`, `30_000 ms` timeout, toggleable `json_object` response format via `LLM_JSON_MODE`).
+  - Added `backend/src/scripts/llm-smoke.ts` and offline Vitest unit tests in `backend/tests/llmClient.test.ts`.
+
+### Remaining Day 1 Blockers / Pending Integration
+- **Contract v2 Frontend Simulator & MSW Handlers:** Pending Person A's finalized Contract v2 research API types and endpoint/status alignment.
+- **Provider Decision ADR (`docs/decisions/0003-llm-provider.md`) & Live Smoke Verification:** Pending configuration of a valid `LLM_API_KEY` / provider selection in local `.env`.
+- **Benchmark Pages & Gold Labels (`benchmark/pages/*.html`, `benchmark/gold/products.json`):** Pending confirmation of manufacturer set, benchmark count, and Festo row ownership split.
+
