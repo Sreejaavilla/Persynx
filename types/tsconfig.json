@@ -5,5 +5,5 @@
     "rootDir": ".",
     "outDir": "dist"
   },
-  "include": ["parsed-item.ts"]
+  "include": ["index.ts", "parsed-item.ts", "specs.ts"]
 }
