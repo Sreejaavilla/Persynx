@@ -18,6 +18,7 @@
     "seed:erp": "tsx src/scripts/seedErpProducts.ts",
     "generate:benchmark": "tsx src/scripts/generateBenchmark.ts",
     "measure:accuracy": "tsx src/scripts/measureAccuracy.ts",
+    "eval:extraction": "tsx src/scripts/eval-extraction.ts",
     "prisma:generate": "prisma generate --config prisma.generate.config.ts",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",

@@ -372,57 +372,73 @@ export function trimForPrompt(
   const metaDescription = pickMetaDescription(page.meta);
   const jsonLdLines = extractProductJsonLdLines(page.jsonLd);
 
-  const prioritizedSections: Array<{ key: string; header: string; lines: string[] }> = [
-    { key: 'title', header: 'Product Title:', lines: title ? [title] : [] },
-    {
-      key: 'meta',
-      header: 'Meta Description:',
-      lines: metaDescription ? [metaDescription] : [],
-    },
-    { key: 'jsonLd', header: 'Product JSON-LD:', lines: jsonLdLines },
-    { key: 'labelValue', header: 'Specifications:', lines: labelValueLines },
-    { key: 'numberUnit', header: 'Measurements:', lines: numberUnitLines },
-    { key: 'headings', header: 'Headings:', lines: headingLines },
-  ];
-
-  // Reserve budget for part-number context first so critical SKU context survives tight caps.
-  const reservedPartLines = fitSectionLinesToBudget(
-    'Part Number Context:',
-    partContextLines,
-    maxChars,
-    true
-  );
-  const reservedPartText = renderSection('Part Number Context:', reservedPartLines);
-  let remainingBudget = maxChars - (reservedPartText ? reservedPartText.length + 2 : 0);
-
+  const maxPartContextChars = Math.floor(maxChars * 0.5);
   const selectedByKey = new Map<string, SectionBlock>();
-  for (const section of prioritizedSections) {
-    if (section.lines.length === 0 || remainingBudget <= 0) {
-      continue;
+  let remainingBudget = maxChars;
+
+  const tryAllocateSection = (
+    key: string,
+    header: string,
+    lines: string[],
+    budgetCap: number,
+    allowSingleLineTruncate: boolean
+  ): void => {
+    if (lines.length === 0 || remainingBudget <= 0 || budgetCap <= 0) {
+      return;
     }
+
     const overhead = selectedByKey.size > 0 ? 2 : 0;
-    const availableForSection = remainingBudget - overhead;
+    const availableForSection = Math.min(remainingBudget - overhead, budgetCap);
+    if (availableForSection <= 0) {
+      return;
+    }
 
     const picked = fitSectionLinesToBudget(
-      section.header,
-      section.lines,
+      header,
+      lines,
       availableForSection,
-      section.key === 'title' || section.key === 'meta'
+      allowSingleLineTruncate
     );
     if (picked.length > 0) {
-      const rendered = renderSection(section.header, picked);
+      const rendered = renderSection(header, picked);
       remainingBudget -= rendered.length + overhead;
-      selectedByKey.set(section.key, { header: section.header, lines: picked });
+      selectedByKey.set(key, { header, lines: picked });
     }
-  }
+  };
 
-  const orderedOutputKeys = ['title', 'meta', 'jsonLd', 'partContext', 'labelValue', 'numberUnit', 'headings'];
-  if (reservedPartLines.length > 0) {
-    selectedByKey.set('partContext', {
-      header: 'Part Number Context:',
-      lines: reservedPartLines,
-    });
-  }
+  // Prioritize title, meta description, and Product JSON-LD before distributing remaining budget.
+  tryAllocateSection('title', 'Product Title:', title ? [title] : [], remainingBudget, true);
+  tryAllocateSection(
+    'meta',
+    'Meta Description:',
+    metaDescription ? [metaDescription] : [],
+    remainingBudget,
+    true
+  );
+  tryAllocateSection('jsonLd', 'Product JSON-LD:', jsonLdLines, remainingBudget, false);
+
+  // Cap part-number context to at most 50% of maxChars so it cannot starve other sections.
+  tryAllocateSection(
+    'partContext',
+    'Part Number Context:',
+    partContextLines,
+    maxPartContextChars,
+    true
+  );
+
+  tryAllocateSection('labelValue', 'Specifications:', labelValueLines, remainingBudget, false);
+  tryAllocateSection('numberUnit', 'Measurements:', numberUnitLines, remainingBudget, false);
+  tryAllocateSection('headings', 'Headings:', headingLines, remainingBudget, false);
+
+  const orderedOutputKeys = [
+    'title',
+    'meta',
+    'jsonLd',
+    'partContext',
+    'labelValue',
+    'numberUnit',
+    'headings',
+  ];
 
   const finalBlocks: string[] = [];
   for (const key of orderedOutputKeys) {

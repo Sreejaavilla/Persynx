@@ -183,4 +183,48 @@ describe('trimForPrompt', () => {
     expect(first).not.toContain('Join our mailing list');
     expect(first).not.toContain('Proceed to checkout');
   });
+
+  it('caps part-number context to at most 50% of maxChars on a 400-line part-heavy page while keeping title, meta, and JSON-LD', () => {
+    const heavyFixture: TrimmablePage = {
+      title: '6205-2RSH Heavy Catalog Entry | SKF',
+      meta: {
+        description: 'Canonical SKF 6205-2RSH bearing technical datasheet summary.',
+      },
+      jsonLd: [
+        {
+          '@type': 'Product',
+          name: 'SKF 6205-2RSH Deep Groove Ball Bearing',
+          sku: '6205-2RSH',
+          material: 'Bearing steel',
+          additionalProperty: [
+            { name: 'Bore diameter', value: 25, unitText: 'mm' },
+            { name: 'Outside diameter', value: 52, unitText: 'mm' },
+          ],
+        },
+      ],
+      text: Array.from(
+        { length: 400 },
+        (_, idx) => `Row ${idx + 1}: Bearing 6205-2RSH variant assembly tolerance check #${idx + 1}`
+      ).join('\n'),
+    };
+
+    const output = trimForPrompt(heavyFixture, {
+      partNumber: '6205-2RSH',
+      maxChars: 3000,
+    });
+
+    expect(output.length).toBeLessThanOrEqual(3000);
+    expect(output).toContain('Product Title:\n6205-2RSH Heavy Catalog Entry | SKF');
+    expect(output).toContain(
+      'Meta Description:\nCanonical SKF 6205-2RSH bearing technical datasheet summary.'
+    );
+    expect(output).toContain('Product JSON-LD:\nname: SKF 6205-2RSH Deep Groove Ball Bearing');
+    expect(output).toContain('Bore diameter: 25 mm');
+    expect(output).toContain('Part Number Context:\nRow 1: Bearing 6205-2RSH');
+
+    const partSectionStart = output.indexOf('Part Number Context:');
+    expect(partSectionStart).toBeGreaterThan(-1);
+    const partSection = output.slice(partSectionStart);
+    expect(partSection.length).toBeLessThanOrEqual(1500);
+  });
 });
