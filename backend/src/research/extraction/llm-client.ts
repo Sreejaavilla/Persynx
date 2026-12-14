@@ -1,21 +1,6 @@
 import OpenAI from 'openai';
-import {
-  DEFAULT_LLM_BASE_DELAY_MS,
-  DEFAULT_LLM_MAX_DELAY_MS,
-  DEFAULT_LLM_MAX_RETRIES,
-  LlmError,
-  executeWithLlmRetry,
-  type RetryOptions,
-} from './llm-retry.js';
 
 export const DEFAULT_LLM_TIMEOUT_MS = 30_000;
-
-export {
-  DEFAULT_LLM_BASE_DELAY_MS,
-  DEFAULT_LLM_MAX_DELAY_MS,
-  DEFAULT_LLM_MAX_RETRIES,
-  LlmError,
-};
 
 export interface ChatJsonInput {
   system: string;
@@ -47,7 +32,7 @@ export interface ChatCompletionsClient {
   };
 }
 
-export interface ChatJsonOptions extends RetryOptions {
+export interface ChatJsonOptions {
   apiKey?: string;
   baseURL?: string;
   model?: string;
@@ -75,11 +60,7 @@ function resolveJsonMode(explicit?: boolean): boolean {
 function resolveConfig(options?: ChatJsonOptions) {
   const model = options?.model?.trim() || process.env.LLM_MODEL?.trim();
   if (!model) {
-    throw new LlmError(
-      'LLM_CONFIGURATION_ERROR',
-      'Missing LLM_MODEL environment configuration.',
-      { transient: false, attempts: 1 }
-    );
+    throw new Error('Missing LLM_MODEL environment configuration.');
   }
 
   const baseURL = options?.baseURL?.trim() || process.env.LLM_BASE_URL?.trim() || undefined;
@@ -90,11 +71,7 @@ function resolveConfig(options?: ChatJsonOptions) {
   if (!client) {
     const apiKey = options?.apiKey?.trim() || process.env.LLM_API_KEY?.trim();
     if (!apiKey) {
-      throw new LlmError(
-        'LLM_CONFIGURATION_ERROR',
-        'Missing LLM_API_KEY environment configuration.',
-        { transient: false, attempts: 1 }
-      );
+      throw new Error('Missing LLM_API_KEY environment configuration.');
     }
 
     const factory =
@@ -104,6 +81,7 @@ function resolveConfig(options?: ChatJsonOptions) {
           apiKey: cfg.apiKey,
           ...(cfg.baseURL ? { baseURL: cfg.baseURL } : {}),
           timeout: cfg.timeout,
+          maxRetries: 0,
         }));
 
     client = factory({
@@ -118,7 +96,7 @@ function resolveConfig(options?: ChatJsonOptions) {
 
 /**
  * Sends a single system/user prompt pair to an OpenAI-compatible chat endpoint
- * with bounded retries on transient errors and returns text + responding model.
+ * and returns the raw text content and responding model name.
  */
 export async function chatJson(
   input: ChatJsonInput,
@@ -126,38 +104,23 @@ export async function chatJson(
 ): Promise<ChatJsonResult> {
   const { model, jsonMode, client } = resolveConfig(options);
 
-  return executeWithLlmRetry(
-    async () => {
-      const completion = await client.chat.completions.create({
-        model,
-        temperature: 0,
-        messages: [
-          { role: 'system', content: input.system },
-          { role: 'user', content: input.user },
-        ],
-        ...(jsonMode ? { response_format: { type: 'json_object' as const } } : {}),
-      });
+  const completion = await client.chat.completions.create({
+    model,
+    temperature: 0,
+    messages: [
+      { role: 'system', content: input.system },
+      { role: 'user', content: input.user },
+    ],
+    ...(jsonMode ? { response_format: { type: 'json_object' as const } } : {}),
+  });
 
-      const text = completion.choices?.[0]?.message?.content?.trim();
-      if (!text) {
-        throw new LlmError(
-          'LLM_UNAVAILABLE',
-          'LLM returned an empty completion message.',
-          { transient: false, attempts: 1 }
-        );
-      }
+  const text = completion.choices?.[0]?.message?.content?.trim();
+  if (!text) {
+    throw new Error('LLM returned an empty completion message.');
+  }
 
-      return {
-        text,
-        model: completion.model?.trim() || model,
-      };
-    },
-    {
-      maxRetries: options?.maxRetries,
-      baseDelayMs: options?.baseDelayMs,
-      maxDelayMs: options?.maxDelayMs,
-      sleep: options?.sleep,
-      onRetry: options?.onRetry,
-    }
-  );
+  return {
+    text,
+    model: completion.model?.trim() || model,
+  };
 }

@@ -19,6 +19,7 @@
     "start:frontend": "npm run start --workspace=frontend",
     "test": "npm run test --workspace=backend",
     "test:backend": "npm run test --workspace=backend",
+    "test:frontend": "npm run test --workspace=frontend",
     "typecheck": "npm run typecheck --workspace=types && npm run typecheck --workspace=backend && npm run typecheck --workspace=frontend",
     "prisma:generate": "npm run prisma:generate --workspace=backend",
     "prisma:migrate:status": "npm run prisma:migrate:status --workspace=backend",
