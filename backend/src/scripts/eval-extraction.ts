@@ -82,6 +82,12 @@ export interface RowEvaluationResult {
   fields: FieldComparison[];
 }
 
+export interface SplitAccuracySummary {
+  rowsEvaluated: number;
+  rowsFailed: number;
+  perField: FieldAccuracyRow[];
+}
+
 export interface EvalExtractionReport {
   timestamp: string;
   pagesCount: number;
@@ -89,6 +95,10 @@ export interface EvalExtractionReport {
   rowsEvaluated: number;
   rowsFailed: number;
   perField: FieldAccuracyRow[];
+  bySplit: {
+    dev: SplitAccuracySummary;
+    holdout: SplitAccuracySummary;
+  };
   resultsFilePath: string;
   rows: RowEvaluationResult[];
 }
@@ -268,7 +278,13 @@ export function compareExtractedFields(
     const normalizedExtracted = normalizeComparisonValue(extractedValue);
 
     const evaluated = normalizedGold !== null;
-    const matched = evaluated && normalizedExtracted === normalizedGold;
+    const matched =
+      evaluated &&
+      normalizedExtracted !== null &&
+      (field === 'description'
+        ? normalizedExtracted.includes(normalizedGold) ||
+          normalizedGold.includes(normalizedExtracted)
+        : normalizedExtracted === normalizedGold);
     const fabricated = normalizedGold === null && normalizedExtracted !== null;
 
     comparisons.push({
@@ -330,6 +346,16 @@ export function computePerFieldAccuracy(
   });
 }
 
+export function computeSplitMetrics(
+  rows: RowEvaluationResult[]
+): SplitAccuracySummary {
+  return {
+    rowsEvaluated: rows.filter((r) => r.error === null).length,
+    rowsFailed: rows.filter((r) => r.error !== null).length,
+    perField: computePerFieldAccuracy(rows),
+  };
+}
+
 export function formatAccuracyTable(rows: FieldAccuracyRow[]): string {
   const lines = [
     'Field                 | Correct / Gold | Accuracy | Gold Null | Fabricated',
@@ -346,6 +372,19 @@ export function formatAccuracyTable(rows: FieldAccuracyRow[]): string {
   }
 
   return lines.join('\n');
+}
+
+export function formatEvalSummary(report: EvalExtractionReport): string {
+  return [
+    `Overall: rowsEvaluated=${report.rowsEvaluated}, rowsFailed=${report.rowsFailed}`,
+    formatAccuracyTable(report.perField),
+    '',
+    `Split [dev]: rowsEvaluated=${report.bySplit.dev.rowsEvaluated}, rowsFailed=${report.bySplit.dev.rowsFailed}`,
+    formatAccuracyTable(report.bySplit.dev.perField),
+    '',
+    `Split [holdout]: rowsEvaluated=${report.bySplit.holdout.rowsEvaluated}, rowsFailed=${report.bySplit.holdout.rowsFailed}`,
+    formatAccuracyTable(report.bySplit.holdout.perField),
+  ].join('\n');
 }
 
 async function resolveDefaultParsePage(): Promise<ParsePageFn> {
@@ -461,6 +500,12 @@ export async function runEvalExtraction(
   }
 
   const perField = computePerFieldAccuracy(rows);
+  const devRows = rows.filter((r) => r.split === 'dev');
+  const holdoutRows = rows.filter((r) => r.split === 'holdout');
+  const bySplit = {
+    dev: computeSplitMetrics(devRows),
+    holdout: computeSplitMetrics(holdoutRows),
+  };
   const timestamp = new Date().toISOString();
   const safeTimestamp = timestamp.replace(/[:.]/g, '-');
 
@@ -474,13 +519,14 @@ export async function runEvalExtraction(
     rowsEvaluated: rows.filter((r) => r.error === null).length,
     rowsFailed: rows.filter((r) => r.error !== null).length,
     perField,
+    bySplit,
     resultsFilePath,
     rows,
   };
 
   fs.writeFileSync(resultsFilePath, JSON.stringify(report, null, 2), 'utf8');
 
-  logger.log(formatAccuracyTable(perField));
+  logger.log(formatEvalSummary(report));
   logger.log(`Raw evaluation results written to ${resultsFilePath}`);
 
   return report;

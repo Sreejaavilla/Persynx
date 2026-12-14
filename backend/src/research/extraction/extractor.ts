@@ -1,21 +1,16 @@
 import { ProductSpecsSchema, type ProductSpecs } from '@persynx/types';
 import {
-  chatJson,
-  type ChatJsonInput,
-  type ChatJsonOptions,
-  type ChatJsonResult,
-} from './llm-client.js';
-import {
-  LlmError,
-  executeWithLlmRetry,
-  type RetryOptions,
-} from './llm-retry.js';
-import {
   EVIDENCE_VERIFIED_FIELDS,
   verifyEvidence,
   type EvidenceVerificationResult,
   type EvidenceVerifiedField,
 } from './evidence.js';
+import {
+  chatJson,
+  type ChatJsonInput,
+  type ChatJsonOptions,
+  type ChatJsonResult,
+} from './llm-client.js';
 import { trimForPrompt, type TrimmablePage } from './page-trimmer.js';
 import { buildExtractionPrompt, PROMPT_VERSION } from './prompts.js';
 
@@ -29,10 +24,7 @@ export {
 export type ExtractionErrorCode =
   | 'EXTRACTION_INVALID_INPUT'
   | 'EXTRACTION_INVALID_JSON'
-  | 'EXTRACTION_SCHEMA_FAILED'
-  | 'EXTRACTION_CONFIGURATION_ERROR'
-  | 'EXTRACTION_PERMANENT_ERROR'
-  | 'LLM_UNAVAILABLE';
+  | 'EXTRACTION_SCHEMA_FAILED';
 
 export interface ExtractionInput {
   partNumber: string;
@@ -48,6 +40,7 @@ export interface ExtractionResult {
   promptVersion: string;
   rawJson: unknown;
   retried: boolean;
+  attempts: 1 | 2;
   warnings?: string[];
 }
 
@@ -55,17 +48,16 @@ export interface Extractor {
   extract(input: ExtractionInput): Promise<ExtractionResult>;
 }
 
-export interface ExtractorDeps extends RetryOptions {
+export interface ExtractorDeps {
   chatJson?: (input: ChatJsonInput) => Promise<ChatJsonResult>;
-  chatOptions?: Omit<ChatJsonOptions, keyof RetryOptions>;
+  chatOptions?: ChatJsonOptions;
   maxChars?: number;
   verifyEvidence?: boolean;
 }
 
 export class ExtractionError extends Error {
   public readonly code: ExtractionErrorCode;
-  public readonly transient: boolean;
-  public readonly attempts?: number;
+  public readonly attempts: number;
   public readonly rawText?: string;
   public readonly rawJson?: unknown;
 
@@ -73,7 +65,6 @@ export class ExtractionError extends Error {
     code: ExtractionErrorCode,
     message: string,
     details?: {
-      transient?: boolean;
       attempts?: number;
       rawText?: string;
       rawJson?: unknown;
@@ -83,8 +74,7 @@ export class ExtractionError extends Error {
     super(message, { cause: details?.cause });
     this.name = 'ExtractionError';
     this.code = code;
-    this.transient = details?.transient ?? false;
-    this.attempts = details?.attempts;
+    this.attempts = details?.attempts ?? 1;
     this.rawText = details?.rawText;
     this.rawJson = details?.rawJson;
   }
@@ -101,37 +91,75 @@ function formatZodIssues(
     .join('; ');
 }
 
-function mapLlmFailureToExtractionError(error: unknown): ExtractionError {
-  if (error instanceof ExtractionError) {
-    return error;
+function buildRetryUserPrompt(
+  originalUserPrompt: string,
+  failureDescription: string
+): string {
+  return [
+    originalUserPrompt,
+    '',
+    'Previous response validation error:',
+    failureDescription,
+    'Return the corrected JSON object only.',
+  ].join('\n');
+}
+
+interface ParsedAttemptSuccess {
+  ok: true;
+  specs: ProductSpecs;
+  rawJson: unknown;
+}
+
+interface ParsedAttemptFailure {
+  ok: false;
+  code: 'EXTRACTION_INVALID_JSON' | 'EXTRACTION_SCHEMA_FAILED';
+  failureSummary: string;
+  message: string;
+  rawText: string;
+  rawJson?: unknown;
+}
+
+function parseAndValidateResponse(
+  responseText: string
+): ParsedAttemptSuccess | ParsedAttemptFailure {
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(responseText);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      code: 'EXTRACTION_INVALID_JSON',
+      failureSummary: `Invalid JSON: ${reason}`,
+      message: `LLM response was not valid JSON (${PROMPT_VERSION}): ${reason}`,
+      rawText: responseText,
+    };
   }
 
-  if (error instanceof LlmError) {
-    const code: ExtractionErrorCode =
-      error.code === 'LLM_CONFIGURATION_ERROR'
-        ? 'EXTRACTION_CONFIGURATION_ERROR'
-        : error.code === 'LLM_AUTH_ERROR' || error.code === 'LLM_BAD_REQUEST'
-          ? 'EXTRACTION_PERMANENT_ERROR'
-          : 'LLM_UNAVAILABLE';
-
-    return new ExtractionError(code, `Extraction failed: ${error.message}`, {
-      transient: error.transient,
-      attempts: error.attempts,
-      cause: error,
-    });
+  const validated = ProductSpecsSchema.safeParse(rawJson);
+  if (!validated.success) {
+    const details = formatZodIssues(validated.error.issues);
+    return {
+      ok: false,
+      code: 'EXTRACTION_SCHEMA_FAILED',
+      failureSummary: `Schema validation failed: ${details}`,
+      message: `LLM JSON failed ProductSpecsSchema validation (${PROMPT_VERSION}): ${details}`,
+      rawText: responseText,
+      rawJson,
+    };
   }
 
-  const msg = error instanceof Error ? error.message : String(error);
-  return new ExtractionError('LLM_UNAVAILABLE', `Extraction failed: ${msg}`, {
-    transient: false,
-    cause: error,
-  });
+  return {
+    ok: true,
+    specs: validated.data,
+    rawJson,
+  };
 }
 
 /**
  * Extracts and strictly validates ProductSpecs from a scraped page.
- * Retries transient LLM API failures with bounded exponential backoff, while
- * failing immediately on permanent API errors, invalid JSON, and schema failures.
+ * Performs at most one corrective retry when LLM output fails JSON parsing
+ * or ProductSpecsSchema validation. Never retries invalid inputs or transport errors.
  */
 export async function extractSpecs(
   input: ExtractionInput,
@@ -141,7 +169,8 @@ export async function extractSpecs(
   if (!partNumber) {
     throw new ExtractionError(
       'EXTRACTION_INVALID_INPUT',
-      'Requested partNumber is required for extraction.'
+      'Requested partNumber is required for extraction.',
+      { attempts: 0 }
     );
   }
 
@@ -158,66 +187,53 @@ export async function extractSpecs(
     pageText,
   });
 
-  const runSingleChatCall =
-    deps.chatJson ??
-    ((prompt: ChatJsonInput) =>
-      chatJson(prompt, {
-        ...deps.chatOptions,
-        // Disable inner retry so extractor controls one bounded retry loop cleanly.
-        maxRetries: 0,
-      }));
-
-  let llmResponse: ChatJsonResult;
-  try {
-    llmResponse = await executeWithLlmRetry(
-      () => runSingleChatCall({ system, user }),
-      {
-        maxRetries: deps.maxRetries,
-        baseDelayMs: deps.baseDelayMs,
-        maxDelayMs: deps.maxDelayMs,
-        sleep: deps.sleep,
-        onRetry: deps.onRetry,
-      }
-    );
-  } catch (error) {
-    throw mapLlmFailureToExtractionError(error);
-  }
-
-  let rawJson: unknown;
-  try {
-    rawJson = JSON.parse(llmResponse.text);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ExtractionError(
-      'EXTRACTION_INVALID_JSON',
-      `LLM response was not valid JSON (${PROMPT_VERSION}): ${reason}`,
-      { rawText: llmResponse.text, cause: error }
-    );
-  }
-
-  const validated = ProductSpecsSchema.safeParse(rawJson);
-  if (!validated.success) {
-    const details = formatZodIssues(validated.error.issues);
-    throw new ExtractionError(
-      'EXTRACTION_SCHEMA_FAILED',
-      `LLM JSON failed ProductSpecsSchema validation (${PROMPT_VERSION}): ${details}`,
-      { rawText: llmResponse.text, rawJson }
-    );
-  }
-
+  const runChatJson =
+    deps.chatJson ?? ((prompt: ChatJsonInput) => chatJson(prompt, deps.chatOptions));
   const shouldVerifyEvidence = deps.verifyEvidence !== false;
-  const verification = shouldVerifyEvidence
-    ? verifyEvidence(validated.data, pageText)
-    : { specs: validated.data, warnings: [] };
 
-  return {
-    specs: verification.specs,
-    model: llmResponse.model,
-    promptVersion,
-    rawJson,
-    retried: false,
-    warnings: verification.warnings,
+  const buildResult = (
+    parsed: ParsedAttemptSuccess,
+    response: ChatJsonResult,
+    retried: boolean,
+    attempts: 1 | 2
+  ): ExtractionResult => {
+    const verification = shouldVerifyEvidence
+      ? verifyEvidence(parsed.specs, pageText)
+      : { specs: parsed.specs, warnings: [] };
+
+    return {
+      specs: verification.specs,
+      model: response.model,
+      promptVersion,
+      rawJson: parsed.rawJson,
+      retried,
+      attempts,
+      warnings: verification.warnings,
+    };
   };
+
+  const firstResponse = await runChatJson({ system, user });
+  const firstParsed = parseAndValidateResponse(firstResponse.text);
+  if (firstParsed.ok) {
+    return buildResult(firstParsed, firstResponse, false, 1);
+  }
+
+  const retryUserPrompt = buildRetryUserPrompt(user, firstParsed.failureSummary);
+  const secondResponse = await runChatJson({ system, user: retryUserPrompt });
+  const secondParsed = parseAndValidateResponse(secondResponse.text);
+  if (secondParsed.ok) {
+    return buildResult(secondParsed, secondResponse, true, 2);
+  }
+
+  throw new ExtractionError(
+    secondParsed.code,
+    `Extraction failed after 2 attempts. Attempt 1 (${firstParsed.code}): ${firstParsed.failureSummary}. Attempt 2 (${secondParsed.code}): ${secondParsed.failureSummary}.`,
+    {
+      attempts: 2,
+      rawText: secondParsed.rawText,
+      rawJson: secondParsed.rawJson,
+    }
+  );
 }
 
 export function createExtractor(deps: ExtractorDeps = {}): Extractor {

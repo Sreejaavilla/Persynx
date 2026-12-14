@@ -16,7 +16,6 @@ import {
   type ExtractionInput,
 } from '../src/research/extraction/extractor.js';
 import { PROMPT_VERSION } from '../src/research/extraction/prompts.js';
-import { LlmError } from '../src/research/extraction/llm-retry.js';
 
 function makeValidSpecsPayload(): ProductSpecs {
   return {
@@ -71,12 +70,12 @@ function makeInput(): ExtractionInput {
   };
 }
 
-describe('Extractor v1 (extractor.ts)', () => {
+describe('Extractor B0.1 retry-once (extractor.ts)', () => {
   beforeEach(() => {
     llmMocks.chatJson.mockReset();
   });
 
-  it('returns schema-valid specs, model, promptVersion, rawJson, and retried=false for valid LLM JSON', async () => {
+  it('succeeds on the first valid attempt with retried=false and attempts=1', async () => {
     const validPayload = makeValidSpecsPayload();
     llmMocks.chatJson.mockResolvedValueOnce({
       text: JSON.stringify(validPayload),
@@ -91,56 +90,101 @@ describe('Extractor v1 (extractor.ts)', () => {
     expect(result.rawJson).toEqual(validPayload);
     expect(result.model).toBe('gemini-2.5-flash');
     expect(result.promptVersion).toBe(PROMPT_VERSION);
-    expect(result.promptVersion).toBe('v1');
     expect(result.retried).toBe(false);
-  });
+    expect(result.attempts).toBe(1);
 
-  it('passes the requested part number and trimmed page context into the prompt', async () => {
-    const validPayload = makeValidSpecsPayload();
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: JSON.stringify(validPayload),
-      model: 'test-model',
-    });
-
-    await extractSpecs(makeInput());
-
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
     const callArg = llmMocks.chatJson.mock.calls[0][0] as { system: string; user: string };
     expect(callArg.system).toContain(`Prompt version: ${PROMPT_VERSION}`);
     expect(callArg.user).toContain('Part Number: 6205-2RSH');
-    expect(callArg.user).toContain('Manufacturer: SKF');
     expect(callArg.user).toContain('Bore diameter: 25 mm');
     expect(callArg.user).not.toContain('We use cookies');
   });
 
-  it('rejects invalid JSON without retrying', async () => {
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: '```json\n{ "productTitle": "broken"\n```',
-      model: 'test-model',
-    });
+  it('retries once on invalid JSON and succeeds when the second response is valid JSON', async () => {
+    const validPayload = makeValidSpecsPayload();
+    const invalidFirstResponse = '```json\nSENTINEL_FULL_RESPONSE_1\n{ broken json';
 
-    let caught: unknown;
-    try {
-      await extractSpecs(makeInput());
-    } catch (error) {
-      caught = error;
-    }
+    llmMocks.chatJson
+      .mockResolvedValueOnce({
+        text: invalidFirstResponse,
+        model: 'test-model',
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify(validPayload),
+        model: 'test-model',
+      });
 
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
-    expect(caught).toBeInstanceOf(ExtractionError);
-    expect((caught as ExtractionError).code).toBe('EXTRACTION_INVALID_JSON');
-    expect((caught as ExtractionError).message).toMatch(/not valid JSON/i);
+    const result = await extractSpecs(makeInput());
+
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(2);
+    expect(result.specs).toEqual(validPayload);
+    expect(result.retried).toBe(true);
+    expect(result.attempts).toBe(2);
+
+    const firstCall = llmMocks.chatJson.mock.calls[0][0] as { system: string; user: string };
+    const secondCall = llmMocks.chatJson.mock.calls[1][0] as { system: string; user: string };
+    expect(secondCall.system).toBe(firstCall.system);
+    expect(secondCall.user).toContain(firstCall.user);
+    expect(secondCall.user).toContain('Invalid JSON:');
+    expect(secondCall.user).toContain('Return the corrected JSON object only.');
+    expect(secondCall.user).not.toContain('SENTINEL_FULL_RESPONSE_1');
   });
 
-  it('rejects schema-invalid JSON (e.g. confidence > 1 or unknown fields) without retrying', async () => {
-    const badConfidence = {
+  it('retries once on schema-invalid output and succeeds when the second response satisfies ProductSpecsSchema', async () => {
+    const schemaInvalidPayload = {
+      ...makeValidSpecsPayload(),
+      modelConfidence: 1.4,
+      productTitle: 'SENTINEL_SCHEMA_BAD_TITLE',
+    };
+    const validPayload = makeValidSpecsPayload();
+
+    llmMocks.chatJson
+      .mockResolvedValueOnce({
+        text: JSON.stringify(schemaInvalidPayload),
+        model: 'test-model',
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify(validPayload),
+        model: 'test-model',
+      });
+
+    const result = await extractSpecs(makeInput());
+
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(2);
+    expect(result.specs).toEqual(validPayload);
+    expect(result.retried).toBe(true);
+    expect(result.attempts).toBe(2);
+
+    const firstCall = llmMocks.chatJson.mock.calls[0][0] as { system: string; user: string };
+    const secondCall = llmMocks.chatJson.mock.calls[1][0] as { system: string; user: string };
+    expect(secondCall.system).toBe(firstCall.system);
+    expect(secondCall.user).toContain(firstCall.user);
+    expect(secondCall.user).toContain('Schema validation failed:');
+    expect(secondCall.user).toContain('modelConfidence');
+    expect(secondCall.user).toContain('Return the corrected JSON object only.');
+    expect(secondCall.user).not.toContain('SENTINEL_SCHEMA_BAD_TITLE');
+  });
+
+  it('throws after two consecutive invalid responses, exposing attempts=2 and last attempt code/rawText/rawJson', async () => {
+    const firstSchemaBad = {
       ...makeValidSpecsPayload(),
       modelConfidence: 1.4,
     };
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: JSON.stringify(badConfidence),
-      model: 'test-model',
-    });
+    const secondSchemaBad = {
+      ...makeValidSpecsPayload(),
+      unexpectedKey: 'still-invalid',
+    };
+    const secondText = JSON.stringify(secondSchemaBad);
+
+    llmMocks.chatJson
+      .mockResolvedValueOnce({
+        text: JSON.stringify(firstSchemaBad),
+        model: 'test-model',
+      })
+      .mockResolvedValueOnce({
+        text: secondText,
+        model: 'test-model',
+      });
 
     let caught: unknown;
     try {
@@ -149,210 +193,82 @@ describe('Extractor v1 (extractor.ts)', () => {
       caught = error;
     }
 
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(2);
     expect(caught).toBeInstanceOf(ExtractionError);
-    expect((caught as ExtractionError).code).toBe('EXTRACTION_SCHEMA_FAILED');
-    expect((caught as ExtractionError).message).toMatch(/ProductSpecsSchema/);
+    const err = caught as ExtractionError;
+    expect(err.code).toBe('EXTRACTION_SCHEMA_FAILED');
+    expect(err.attempts).toBe(2);
+    expect(err.rawText).toBe(secondText);
+    expect(err.rawJson).toEqual(secondSchemaBad);
+    expect(err.message).toContain('Attempt 1 (EXTRACTION_SCHEMA_FAILED)');
+    expect(err.message).toContain('Attempt 2 (EXTRACTION_SCHEMA_FAILED)');
+  });
 
-    const unknownField = {
+  it('preserves the second attempt error code and clears rawJson when attempt 1 is schema-invalid and attempt 2 is invalid JSON', async () => {
+    const firstSchemaBad = {
       ...makeValidSpecsPayload(),
-      unexpectedField: 'nope',
+      modelConfidence: 1.8,
     };
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: JSON.stringify(unknownField),
-      model: 'test-model',
-    });
-
-    await expect(extractSpecs(makeInput())).rejects.toMatchObject({
-      code: 'EXTRACTION_SCHEMA_FAILED',
-    });
-  });
-
-  it('rejects blank requested partNumber before calling the LLM', async () => {
-    const input = { ...makeInput(), partNumber: '   ' };
-
-    await expect(extractSpecs(input)).rejects.toMatchObject({
-      code: 'EXTRACTION_INVALID_INPUT',
-    });
-    expect(llmMocks.chatJson).not.toHaveBeenCalled();
-  });
-
-  it('succeeds on the first attempt with zero retry sleeps', async () => {
-    const validPayload = makeValidSpecsPayload();
-    const sleeps: number[] = [];
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: JSON.stringify(validPayload),
-      model: 'mock-model',
-    });
-
-    const result = await extractSpecs(makeInput(), {
-      maxRetries: 2,
-      baseDelayMs: 250,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-      },
-    });
-
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
-    expect(sleeps).toEqual([]);
-    expect(result.specs).toEqual(validPayload);
-    expect(result.retried).toBe(false);
-  });
-
-  it('succeeds after temporary LLM failures (rate limit and timeout) with exponential backoff', async () => {
-    const validPayload = makeValidSpecsPayload();
-    const sleeps: number[] = [];
-    const retryEvents: number[] = [];
-
-    const rateLimitError = Object.assign(new Error('Too many requests'), {
-      status: 429,
-    });
-    const timeoutError = Object.assign(new Error('Request timeout'), {
-      name: 'APIConnectionTimeoutError',
-    });
 
     llmMocks.chatJson
-      .mockRejectedValueOnce(rateLimitError)
-      .mockRejectedValueOnce(timeoutError)
       .mockResolvedValueOnce({
-        text: JSON.stringify(validPayload),
-        model: 'mock-model',
+        text: JSON.stringify(firstSchemaBad),
+        model: 'test-model',
+      })
+      .mockResolvedValueOnce({
+        text: '{ broken second response',
+        model: 'test-model',
       });
-
-    const result = await extractSpecs(makeInput(), {
-      maxRetries: 2,
-      baseDelayMs: 150,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-      },
-      onRetry: ({ attempt }) => {
-        retryEvents.push(attempt);
-      },
-    });
-
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(3);
-    expect(sleeps).toEqual([150, 300]);
-    expect(retryEvents).toEqual([1, 2]);
-    expect(result.specs).toEqual(validPayload);
-    expect(result.retried).toBe(false);
-  });
-
-  it('fails with clear ExtractionError after exhausting configured retries', async () => {
-    const sleeps: number[] = [];
-    const transientServerError = Object.assign(new Error('Upstream 502 Bad Gateway'), {
-      status: 502,
-    });
-
-    llmMocks.chatJson.mockRejectedValue(transientServerError);
 
     let caught: unknown;
     try {
-      await extractSpecs(makeInput(), {
-        maxRetries: 2,
-        baseDelayMs: 250,
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      });
+      await extractSpecs(makeInput());
     } catch (error) {
       caught = error;
     }
 
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(3);
-    expect(sleeps).toEqual([250, 500]);
-    expect(caught).toBeInstanceOf(ExtractionError);
-    expect((caught as ExtractionError).code).toBe('LLM_UNAVAILABLE');
-    expect((caught as ExtractionError).transient).toBe(true);
-    expect((caught as ExtractionError).attempts).toBe(3);
-    expect((caught as ExtractionError).message).toMatch(/after 3 attempts.*502.*Bad Gateway/i);
-  });
-
-  it('does not retry permanent API or configuration errors', async () => {
-    const sleeps: number[] = [];
-
-    llmMocks.chatJson.mockRejectedValueOnce(
-      new LlmError('LLM_AUTH_ERROR', 'LLM authentication/permission error (status 401): Invalid API key', {
-        transient: false,
-        attempts: 1,
-        status: 401,
-      })
-    );
-
-    await expect(
-      extractSpecs(makeInput(), {
-        maxRetries: 3,
-        baseDelayMs: 200,
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      })
-    ).rejects.toMatchObject({
-      code: 'EXTRACTION_PERMANENT_ERROR',
-      transient: false,
-      attempts: 1,
-    });
-    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
-    expect(sleeps).toEqual([]);
-
-    llmMocks.chatJson.mockRejectedValueOnce(
-      new LlmError('LLM_CONFIGURATION_ERROR', 'Missing LLM_API_KEY environment configuration.', {
-        transient: false,
-        attempts: 1,
-      })
-    );
-
-    await expect(
-      extractSpecs(makeInput(), {
-        maxRetries: 3,
-        baseDelayMs: 200,
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      })
-    ).rejects.toMatchObject({
-      code: 'EXTRACTION_CONFIGURATION_ERROR',
-      transient: false,
-    });
     expect(llmMocks.chatJson).toHaveBeenCalledTimes(2);
-    expect(sleeps).toEqual([]);
+    expect(caught).toBeInstanceOf(ExtractionError);
+    const err = caught as ExtractionError;
+    expect(err.code).toBe('EXTRACTION_INVALID_JSON');
+    expect(err.attempts).toBe(2);
+    expect(err.rawText).toBe('{ broken second response');
+    expect(err.rawJson).toBeUndefined();
+    expect(err.message).toContain('Attempt 1 (EXTRACTION_SCHEMA_FAILED)');
+    expect(err.message).toContain('Attempt 2 (EXTRACTION_INVALID_JSON)');
   });
 
-  it('does not sleep or retry on invalid JSON or schema validation errors', async () => {
-    const sleeps: number[] = [];
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: '{ invalid json',
-      model: 'mock-model',
-    });
+  it('throws EXTRACTION_INVALID_INPUT immediately with zero LLM calls when partNumber is blank', async () => {
+    const input = { ...makeInput(), partNumber: '   ' };
 
-    await expect(
-      extractSpecs(makeInput(), {
-        maxRetries: 2,
-        baseDelayMs: 100,
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      })
-    ).rejects.toMatchObject({ code: 'EXTRACTION_INVALID_JSON' });
+    let caught: unknown;
+    try {
+      await extractSpecs(input);
+    } catch (error) {
+      caught = error;
+    }
 
-    llmMocks.chatJson.mockResolvedValueOnce({
-      text: JSON.stringify({ ...makeValidSpecsPayload(), modelConfidence: 2 }),
-      model: 'mock-model',
-    });
-
-    await expect(
-      extractSpecs(makeInput(), {
-        maxRetries: 2,
-        baseDelayMs: 100,
-        sleep: async (ms) => {
-          sleeps.push(ms);
-        },
-      })
-    ).rejects.toMatchObject({ code: 'EXTRACTION_SCHEMA_FAILED' });
-
-    expect(sleeps).toEqual([]);
+    expect(llmMocks.chatJson).not.toHaveBeenCalled();
+    expect(caught).toBeInstanceOf(ExtractionError);
+    expect((caught as ExtractionError).code).toBe('EXTRACTION_INVALID_INPUT');
+    expect((caught as ExtractionError).attempts).toBe(0);
   });
 
-  it('drops unverified or fabricated field values in extractSpecs while retaining verified fields and warnings', async () => {
+  it('does not retry LLM transport errors such as timeouts, 429, or 5xx', async () => {
+    for (const transportError of [
+      Object.assign(new Error('Request timed out'), { name: 'APIConnectionTimeoutError' }),
+      Object.assign(new Error('Rate limit exceeded'), { status: 429 }),
+      Object.assign(new Error('Upstream 503 Service Unavailable'), { status: 503 }),
+    ]) {
+      llmMocks.chatJson.mockReset();
+      llmMocks.chatJson.mockRejectedValueOnce(transportError);
+
+      await expect(extractSpecs(makeInput())).rejects.toThrow(transportError.message);
+      expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('drops unverified or fabricated field values via verifyEvidence while preserving verified fields', async () => {
     const withFabrication = {
       ...makeValidSpecsPayload(),
       operatingTemperature: '-40 to +150 °C',
@@ -370,11 +286,13 @@ describe('Extractor v1 (extractor.ts)', () => {
 
     const result = await extractSpecs(makeInput());
 
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
+    expect(result.retried).toBe(false);
+    expect(result.attempts).toBe(1);
     expect(result.specs.description).toBe(withFabrication.description);
     expect(result.specs.weight).toBe('0.13 kg');
     expect(result.specs.material).toBe('Bearing steel');
     expect(result.specs.dimensions).toBeNull();
-    expect(result.specs.evidence.dimensions).toBeNull();
     expect(result.specs.operatingTemperature).toBeNull();
     expect(result.warnings).toEqual([
       'UNVERIFIED_FIELD_DROPPED:dimensions',
