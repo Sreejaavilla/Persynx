@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Persynx Week 2 Gold Product Labels",
+  "description": "Schema template for benchmark/gold/products.json. Populate only from verified manufacturer HTML pages saved under benchmark/pages/; leave unknown specs as null rather than guessing.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "manufacturer",
+      "partNumber",
+      "split",
+      "expectedUrl",
+      "needsBrowser",
+      "expected",
+      "hasDatasheet",
+      "hasCad",
+      "hasImage"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "manufacturer": {
+        "type": "string",
+        "minLength": 1
+      },
+      "partNumber": {
+        "type": "string",
+        "minLength": 1
+      },
+      "split": {
+        "type": "string",
+        "enum": ["dev", "holdout"]
+      },
+      "expectedUrl": {
+        "type": "string",
+        "format": "uri"
+      },
+      "needsBrowser": {
+        "type": "boolean"
+      },
+      "expected": {
+        "type": "object",
+        "required": [
+          "dimensions",
+          "material",
+          "operatingTemperature",
+          "weight"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "dimensions": { "type": ["string", "null"] },
+          "material": { "type": ["string", "null"] },
+          "operatingTemperature": { "type": ["string", "null"] },
+          "weight": { "type": ["string", "null"] },
+          "description": { "type": ["string", "null"] }
+        }
+      },
+      "hasDatasheet": { "type": "boolean" },
+      "hasCad": { "type": "boolean" },
+      "hasImage": { "type": "boolean" },
+      "notes": { "type": "string" }
+    }
+  }
+}

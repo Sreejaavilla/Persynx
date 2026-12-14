@@ -112,3 +112,10 @@ Rows 26–29 in `benchmark_products.xlsx` (and their corresponding rows in `benc
 - **PDF multi-word / space-separated SKUs:** SKF designations like `22210 E`, `3205 A`, `NU 205 ECP`, and near-duplicate variants `6205 2RSH` and `dsbc 50 100 ppva n3` contain spaces; naive whitespace-delimited PDF tokenizers may split or miss them until Day 4+ PDF parser improvements are applied.
 - **Intentionally omitted `Size` values:** Three verified items (`VUVG-L14-T32U-AT-G18-1P3`, `3RT2015-1BB41`, `3RV2011-1JA10`) leave `Size` empty intentionally because overall housing dimensions were not present on the fetched summary pages; parsers must leave `size` `undefined` rather than guessing.
 - **Backend parser test contract:** `backend/tests/parsers.test.ts` expects all 28 benchmark rows (24 canonical ground-truth products plus 4 formatting variants), as documented above.
+
+---
+
+## 9. Week 2 Extraction Benchmark Preparation (Pending Confirmation)
+The Week 1 28-row ingestion benchmark above (`benchmark_products.xlsx`, `benchmark_products_messy.xlsx`, `benchmark_products.pdf`, `ground_truth.json`) remains unchanged. For Week 2 extraction evaluation (`npm run eval:extraction --workspace=backend`):
+- See [benchmark/gold/README.md](gold/README.md) and [benchmark/gold/products.schema.json](gold/products.schema.json) for the required 9 saved HTML pages in `benchmark/pages/` and the `benchmark/gold/products.json` schema.
+- **Pending Sreeja's confirmation before populating files:** Week 1 uses **SKF, Festo, and Siemens** (`24` canonical / `28` rows), whereas the Week 2 plan specifies **SKF, Festo, and Schneider Electric** (`27` rows) with differing Festo row splits across Section 1 vs. Section 8. No synthetic HTML pages or gold answers will be fabricated until confirmed.

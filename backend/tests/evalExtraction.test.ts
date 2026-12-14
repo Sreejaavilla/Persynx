@@ -99,6 +99,21 @@ describe('eval-extraction v1', () => {
     expect(check.errors[0]).toMatch(/found 1, expected at least 9/);
   });
 
+  it('rejects malformed gold-label entries via GoldProductsFileSchema', () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'gold'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'gold', 'products.json'),
+      JSON.stringify([{ manufacturer: '', partNumber: '6205', expected: { unknownField: 'bad' } }]),
+      'utf8'
+    );
+
+    const check = checkBenchmarkInputs({ benchmarkDir: dir, minSavedPages: 0 });
+    expect(check.ok).toBe(false);
+    expect(check.errors.some((err) => /failed schema validation/i.test(err))).toBe(true);
+  });
+
   it('evaluates parsed fixtures, detects fabrications, prints accuracy table, and writes results JSON', async () => {
     const dir = makeTempDir();
     const pagesDir = path.join(dir, 'pages');

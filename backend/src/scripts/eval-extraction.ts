@@ -2,6 +2,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import type { ProductSpecs } from '@persynx/types';
 import {
   extractSpecs,
@@ -20,18 +21,34 @@ export const EVALUATED_FIELDS = [
 
 export type EvaluatedField = (typeof EVALUATED_FIELDS)[number];
 
-export interface GoldProductEntry {
-  manufacturer: string;
-  partNumber: string;
-  split?: 'dev' | 'holdout' | string;
-  expectedUrl?: string;
-  needsBrowser?: boolean;
-  expected: Partial<Record<EvaluatedField, string | null>>;
-  hasDatasheet?: boolean;
-  hasCad?: boolean;
-  hasImage?: boolean;
-  notes?: string;
-}
+export const GoldProductExpectedSchema = z
+  .object({
+    dimensions: z.string().nullable().optional(),
+    material: z.string().nullable().optional(),
+    operatingTemperature: z.string().nullable().optional(),
+    weight: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+  })
+  .strict();
+
+export const GoldProductEntrySchema = z
+  .object({
+    manufacturer: z.string().trim().min(1),
+    partNumber: z.string().trim().min(1),
+    split: z.enum(['dev', 'holdout']).optional(),
+    expectedUrl: z.string().url().optional(),
+    needsBrowser: z.boolean().optional(),
+    expected: GoldProductExpectedSchema,
+    hasDatasheet: z.boolean().optional(),
+    hasCad: z.boolean().optional(),
+    hasImage: z.boolean().optional(),
+    notes: z.string().optional(),
+  })
+  .strict();
+
+export const GoldProductsFileSchema = z.array(GoldProductEntrySchema).min(1);
+
+export type GoldProductEntry = z.infer<typeof GoldProductEntrySchema>;
 
 export interface FieldComparison {
   field: EvaluatedField;
@@ -208,10 +225,15 @@ export function checkBenchmarkInputs(options: {
     try {
       const raw = fs.readFileSync(goldPath, 'utf8');
       const parsed: unknown = JSON.parse(raw);
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        errors.push(`Gold labels file ${goldPath} must contain a non-empty JSON array.`);
+      const validated = GoldProductsFileSchema.safeParse(parsed);
+      if (!validated.success) {
+        const issueText = validated.error.issues
+          .slice(0, 5)
+          .map((issue) => `${issue.path.map(String).join('.') || 'root'}: ${issue.message}`)
+          .join('; ');
+        errors.push(`Gold labels file ${goldPath} failed schema validation: ${issueText}`);
       } else {
-        goldEntries = parsed as GoldProductEntry[];
+        goldEntries = validated.data;
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

@@ -16,6 +16,7 @@ import {
   type ExtractionInput,
 } from '../src/research/extraction/extractor.js';
 import { PROMPT_VERSION } from '../src/research/extraction/prompts.js';
+import { LlmError } from '../src/research/extraction/llm-retry.js';
 
 function makeValidSpecsPayload(): ProductSpecs {
   return {
@@ -31,7 +32,7 @@ function makeValidSpecsPayload(): ProductSpecs {
     otherSpecs: [{ name: 'Sealing', value: 'Contact, NBR, both sides', unit: null }],
     evidence: {
       description: 'Single row deep groove ball bearing with contact seals on both sides.',
-      dimensions: 'Bore diameter: 25 mm / Outside diameter: 52 mm / Width: 15 mm',
+      dimensions: 'Bore diameter: 25 mm',
       weight: 'Mass bearing: 0.13 kg',
       material: 'Material: Bearing steel',
       operatingTemperature: null,
@@ -174,5 +175,210 @@ describe('Extractor v1 (extractor.ts)', () => {
       code: 'EXTRACTION_INVALID_INPUT',
     });
     expect(llmMocks.chatJson).not.toHaveBeenCalled();
+  });
+
+  it('succeeds on the first attempt with zero retry sleeps', async () => {
+    const validPayload = makeValidSpecsPayload();
+    const sleeps: number[] = [];
+    llmMocks.chatJson.mockResolvedValueOnce({
+      text: JSON.stringify(validPayload),
+      model: 'mock-model',
+    });
+
+    const result = await extractSpecs(makeInput(), {
+      maxRetries: 2,
+      baseDelayMs: 250,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+    expect(result.specs).toEqual(validPayload);
+    expect(result.retried).toBe(false);
+  });
+
+  it('succeeds after temporary LLM failures (rate limit and timeout) with exponential backoff', async () => {
+    const validPayload = makeValidSpecsPayload();
+    const sleeps: number[] = [];
+    const retryEvents: number[] = [];
+
+    const rateLimitError = Object.assign(new Error('Too many requests'), {
+      status: 429,
+    });
+    const timeoutError = Object.assign(new Error('Request timeout'), {
+      name: 'APIConnectionTimeoutError',
+    });
+
+    llmMocks.chatJson
+      .mockRejectedValueOnce(rateLimitError)
+      .mockRejectedValueOnce(timeoutError)
+      .mockResolvedValueOnce({
+        text: JSON.stringify(validPayload),
+        model: 'mock-model',
+      });
+
+    const result = await extractSpecs(makeInput(), {
+      maxRetries: 2,
+      baseDelayMs: 150,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      onRetry: ({ attempt }) => {
+        retryEvents.push(attempt);
+      },
+    });
+
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(3);
+    expect(sleeps).toEqual([150, 300]);
+    expect(retryEvents).toEqual([1, 2]);
+    expect(result.specs).toEqual(validPayload);
+    expect(result.retried).toBe(false);
+  });
+
+  it('fails with clear ExtractionError after exhausting configured retries', async () => {
+    const sleeps: number[] = [];
+    const transientServerError = Object.assign(new Error('Upstream 502 Bad Gateway'), {
+      status: 502,
+    });
+
+    llmMocks.chatJson.mockRejectedValue(transientServerError);
+
+    let caught: unknown;
+    try {
+      await extractSpecs(makeInput(), {
+        maxRetries: 2,
+        baseDelayMs: 250,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(3);
+    expect(sleeps).toEqual([250, 500]);
+    expect(caught).toBeInstanceOf(ExtractionError);
+    expect((caught as ExtractionError).code).toBe('LLM_UNAVAILABLE');
+    expect((caught as ExtractionError).transient).toBe(true);
+    expect((caught as ExtractionError).attempts).toBe(3);
+    expect((caught as ExtractionError).message).toMatch(/after 3 attempts.*502.*Bad Gateway/i);
+  });
+
+  it('does not retry permanent API or configuration errors', async () => {
+    const sleeps: number[] = [];
+
+    llmMocks.chatJson.mockRejectedValueOnce(
+      new LlmError('LLM_AUTH_ERROR', 'LLM authentication/permission error (status 401): Invalid API key', {
+        transient: false,
+        attempts: 1,
+        status: 401,
+      })
+    );
+
+    await expect(
+      extractSpecs(makeInput(), {
+        maxRetries: 3,
+        baseDelayMs: 200,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      })
+    ).rejects.toMatchObject({
+      code: 'EXTRACTION_PERMANENT_ERROR',
+      transient: false,
+      attempts: 1,
+    });
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([]);
+
+    llmMocks.chatJson.mockRejectedValueOnce(
+      new LlmError('LLM_CONFIGURATION_ERROR', 'Missing LLM_API_KEY environment configuration.', {
+        transient: false,
+        attempts: 1,
+      })
+    );
+
+    await expect(
+      extractSpecs(makeInput(), {
+        maxRetries: 3,
+        baseDelayMs: 200,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      })
+    ).rejects.toMatchObject({
+      code: 'EXTRACTION_CONFIGURATION_ERROR',
+      transient: false,
+    });
+    expect(llmMocks.chatJson).toHaveBeenCalledTimes(2);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('does not sleep or retry on invalid JSON or schema validation errors', async () => {
+    const sleeps: number[] = [];
+    llmMocks.chatJson.mockResolvedValueOnce({
+      text: '{ invalid json',
+      model: 'mock-model',
+    });
+
+    await expect(
+      extractSpecs(makeInput(), {
+        maxRetries: 2,
+        baseDelayMs: 100,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      })
+    ).rejects.toMatchObject({ code: 'EXTRACTION_INVALID_JSON' });
+
+    llmMocks.chatJson.mockResolvedValueOnce({
+      text: JSON.stringify({ ...makeValidSpecsPayload(), modelConfidence: 2 }),
+      model: 'mock-model',
+    });
+
+    await expect(
+      extractSpecs(makeInput(), {
+        maxRetries: 2,
+        baseDelayMs: 100,
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      })
+    ).rejects.toMatchObject({ code: 'EXTRACTION_SCHEMA_FAILED' });
+
+    expect(sleeps).toEqual([]);
+  });
+
+  it('drops unverified or fabricated field values in extractSpecs while retaining verified fields and warnings', async () => {
+    const withFabrication = {
+      ...makeValidSpecsPayload(),
+      operatingTemperature: '-40 to +150 °C',
+      evidence: {
+        ...makeValidSpecsPayload().evidence,
+        dimensions: 'Hallucinated 99 x 99 x 99 mm',
+        operatingTemperature: null,
+      },
+    };
+
+    llmMocks.chatJson.mockResolvedValueOnce({
+      text: JSON.stringify(withFabrication),
+      model: 'mock-model',
+    });
+
+    const result = await extractSpecs(makeInput());
+
+    expect(result.specs.description).toBe(withFabrication.description);
+    expect(result.specs.weight).toBe('0.13 kg');
+    expect(result.specs.material).toBe('Bearing steel');
+    expect(result.specs.dimensions).toBeNull();
+    expect(result.specs.evidence.dimensions).toBeNull();
+    expect(result.specs.operatingTemperature).toBeNull();
+    expect(result.warnings).toEqual([
+      'UNVERIFIED_FIELD_DROPPED:dimensions',
+      'UNVERIFIED_FIELD_DROPPED:operatingTemperature',
+    ]);
   });
 });
