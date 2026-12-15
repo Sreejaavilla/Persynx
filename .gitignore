@@ -18,6 +18,7 @@ Thumbs.db
 
 coverage/
 benchmark/results/
+backend/.cache/
 uploads/*
 !uploads/.gitkeep
 *.tsbuildinfo
