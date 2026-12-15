@@ -4,7 +4,10 @@ import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter } from './routes/auth.routes.js';
 import { batchesRouter } from './routes/batches.routes.js';
+import { erpRouter } from './routes/erp.routes.js';
 import { healthRouter } from './routes/health.routes.js';
+import { reportsRouter } from './routes/reports.routes.js';
+import { researchRouter } from './routes/research.routes.js';
 import { createUploadRouter, type UploadRouterOptions } from './routes/uploadRoutes.js';
 
 export interface CreateAppOptions extends UploadRouterOptions {
@@ -43,6 +46,9 @@ export function createApp(options?: CreateAppOptions): Express {
   app.use('/health', healthRouter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/batches', batchesRouter);
+  app.use('/api/v1', researchRouter);
+  app.use('/api/v1', erpRouter);
+  app.use('/api/v1', reportsRouter);
 
   const uploadRouter = createUploadRouter(options);
   app.use('/api/v1', uploadRouter);
