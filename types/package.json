@@ -16,6 +16,10 @@
     "./specs": {
       "types": "./dist/specs.d.ts",
       "default": "./dist/specs.js"
+    },
+    "./research": {
+      "types": "./dist/research.d.ts",
+      "default": "./dist/research.js"
     }
   },
   "scripts": {
